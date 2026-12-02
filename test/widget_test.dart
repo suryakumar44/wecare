@@ -6,17 +6,20 @@ import 'package:wecare/data/repositories/ecosystem_repository.dart';
 import 'package:wecare/data/services/alarm_ringer_service.dart';
 import 'package:wecare/data/services/external_launch_service.dart';
 import 'package:wecare/data/services/local_medicine_notification_service.dart';
-import 'package:wecare/data/services/voice_intent_service.dart';
 import 'package:wecare/data/services/voice_speech_service.dart';
 import 'package:wecare/domain/models/wecare_models.dart';
 import 'package:wecare/main.dart';
 
-WeCareApp _buildTestApp(EcosystemRepository repo) {
+WeCareApp _buildTestApp(
+  EcosystemRepository repo, {
+  SharedPreferences? prefs,
+}) {
   return WeCareApp(
     repository: repo,
-    intentService: VoiceIntentService(apiKey: ''),
+    prefs: prefs,
     speechService: VoiceSpeechService(enablePlatformPlugins: false),
     launchService: const ExternalLaunchService(enableLaunch: false),
+    enablePlatformPlugins: false,
   );
 }
 
@@ -109,7 +112,7 @@ void main() {
     expect(find.text('NEED HELP NOW'), findsOneWidget);
   });
 
-  testWidgets('Plumber + Child Pays Remotely + UPI Trap Rejection flow',
+  testWidgets('Plumber + Child Pays Remotely flow & Coming Soon cards',
       (WidgetTester tester) async {
     final repo = EcosystemRepository(startAuthenticated: true);
     addTearDown(repo.dispose);
@@ -121,11 +124,11 @@ void main() {
     await tester.ensureVisible(find.byIcon(Icons.account_circle_rounded));
     await tester.tap(find.byIcon(Icons.account_circle_rounded));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Child: Meera (Bengaluru)'));
-    await tester.tap(find.text('Child: Meera (Bengaluru)'));
+    await tester.ensureVisible(find.text('Family: Surya (Bengaluru)'));
+    await tester.tap(find.text('Family: Surya (Bengaluru)'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Remote Family Care — Meera (Bengaluru)'), findsOneWidget);
+    expect(find.text('Remote Family Care — Surya (Bengaluru)'), findsOneWidget);
 
     await tester.ensureVisible(find.text('Pay ₹150 Safely via UPI'));
     await tester.tap(find.text('Pay ₹150 Safely via UPI'));
@@ -135,8 +138,8 @@ void main() {
     await tester.ensureVisible(find.byIcon(Icons.account_circle_rounded));
     await tester.tap(find.byIcon(Icons.account_circle_rounded));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Senior: Narayanan (72)'));
-    await tester.tap(find.text('Senior: Narayanan (72)'));
+    await tester.ensureVisible(find.text('Senior: Harry (72)'));
+    await tester.tap(find.text('Senior: Harry (72)'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('View: Simple'));
@@ -144,21 +147,15 @@ void main() {
     await tester.tap(find.text('Intermediate Mode (Guided Cards)'));
     await tester.pumpAndSettle();
 
+    // Safe Digital Helper & Silver Wisdom are disabled and show Coming Soon
+    expect(find.text('Coming Soon'), findsNWidgets(2));
     await tester.ensureVisible(find.text('Safe Digital Helper'));
     await tester.tap(find.text('Safe Digital Helper'));
     await tester.pumpAndSettle();
-
-    await tester.ensureVisible(find.text('Risk-Free UPI Practice'));
-    await tester.tap(find.text('Risk-Free UPI Practice'));
-    await tester.pumpAndSettle();
-
-    await tester.ensureVisible(find.text('Reject & Close (Safe Choice)'));
-    await tester.tap(find.text('Reject & Close (Safe Choice)'));
-    await tester.pumpAndSettle();
-    expect(find.text('Trap Rejected ✓'), findsOneWidget);
+    expect(repo.seniorSubRoute, SeniorSubRoute.home);
   });
 
-  testWidgets('Silver Wisdom Two-Way Exchange, Resting Today & Event RSVP',
+  testWidgets('Talk & Connect and Safe Digital Helper stay disabled on Intermediate screen',
       (WidgetTester tester) async {
     final repo = EcosystemRepository(startAuthenticated: true);
     addTearDown(repo.dispose);
@@ -177,18 +174,8 @@ void main() {
     await tester.tap(find.text('Talk & Connect — Silver Wisdom Exchange'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Math & Study Tutoring'), findsOneWidget);
-    expect(find.text('Gratitude Wall'), findsOneWidget);
-
-    await tester.ensureVisible(find.text("I'm Interested").first);
-    await tester.tap(find.text("I'm Interested").first);
-    await tester.pumpAndSettle();
-    expect(find.text('Joined ✓'), findsOneWidget);
-
-    await tester.ensureVisible(find.text('Resting Today'));
-    await tester.tap(find.text('Resting Today'));
-    await tester.pumpAndSettle();
-    expect(find.text('Paused (Resting Today)'), findsWidgets);
+    expect(repo.seniorSubRoute, SeniorSubRoute.home);
+    expect(find.text('Coming Soon'), findsNWidgets(2));
   });
 
   testWidgets('Senior Simple Mode meets automated accessibility guidelines',
@@ -320,28 +307,72 @@ void main() {
     expect(find.textContaining('Calcium 500mg'), findsOneWidget);
   });
 
-  testWidgets('Inline Hands-Free Voice acts directly without opening a modal page',
+  testWidgets('Circular voice button opens Jose conversation and chat page',
       (WidgetTester tester) async {
-    final repo = EcosystemRepository(startAuthenticated: true);
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final prefs = await SharedPreferences.getInstance();
+    final repo = EcosystemRepository(prefs: prefs, startAuthenticated: true);
     addTearDown(repo.dispose);
-    final initialRequests = repo.serviceRequests.length;
 
-    await tester.pumpWidget(_buildTestApp(repo));
+    await tester.pumpWidget(_buildTestApp(repo, prefs: prefs));
     await tester.pumpAndSettle();
 
-    // Tap quick phrase right on Senior Simple home -> inline dock shows confirmation, no modal page
+    // Old listening bar is removed; circular trigger button is present
+    expect(find.textContaining('Listening hands-free'), findsNothing);
+    expect(
+      find.bySemanticsLabel('Talk to Jose, open voice assistant and chat'),
+      findsOneWidget,
+    );
+
+    await tester.tap(
+      find.bySemanticsLabel('Talk to Jose, open voice assistant and chat'),
+    );
+    await tester.pumpAndSettle();
+
+    expect(repo.seniorSubRoute, SeniorSubRoute.joseAssistant);
+    expect(find.text('Jose'), findsOneWidget);
+    expect(
+      find.text('Tap the circle above to talk with Jose'),
+      findsOneWidget,
+    );
+
+    // Back to Home returns cleanly
+    await tester.tap(find.text('Back to Home'));
+    await tester.pumpAndSettle();
+    expect(repo.seniorSubRoute, SeniorSubRoute.home);
+
+    // Quick phrase pill opens Jose chat page
     await tester.ensureVisible(find.text('"My tap is leaking"'));
     await tester.tap(find.text('"My tap is leaking"'));
     await tester.pumpAndSettle();
+    expect(repo.seniorSubRoute, SeniorSubRoute.joseAssistant);
+    expect(
+      find.text('My kitchen tap is leaking, send a plumber'),
+      findsOneWidget,
+    );
+  });
 
-    expect(find.text('Yes, Send Plumber'), findsOneWidget);
-    expect(find.text('Jozz — Hands-Free AI Friend'), findsNothing);
+  testWidgets('Jose Assistant page meets automated accessibility guidelines',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final prefs = await SharedPreferences.getInstance();
+    final handle = tester.ensureSemantics();
+    final repo = EcosystemRepository(prefs: prefs, startAuthenticated: true);
+    addTearDown(repo.dispose);
 
-    await tester.ensureVisible(find.text('Yes, Send Plumber'));
-    await tester.tap(find.text('Yes, Send Plumber'));
+    await tester.pumpWidget(_buildTestApp(repo, prefs: prefs));
     await tester.pumpAndSettle();
 
-    expect(repo.serviceRequests.length, initialRequests + 1);
+    await tester.tap(
+      find.bySemanticsLabel('Talk to Jose, open voice assistant and chat'),
+    );
+    await tester.pumpAndSettle();
+
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(textContrastGuideline));
+    handle.dispose();
   });
 
   testWidgets(
@@ -367,7 +398,7 @@ void main() {
     // Switch to Family (Mobile) while countdown/SOS is running -> Family popup appears
     await tester.tap(find.text('Family (Mobile)'));
     await tester.pumpAndSettle();
-    expect(find.text('URGENT SOS: Narayanan Needs Help!'), findsOneWidget);
+    expect(find.text('URGENT SOS: Harry Needs Help!'), findsOneWidget);
     expect(
       find.text('Just-In-Time Medical Card (Unlocked During SOS)'),
       findsOneWidget,
@@ -386,7 +417,7 @@ void main() {
     await tester.ensureVisible(find.text('Admin (Desktop)'));
     await tester.tap(find.text('Admin (Desktop)'));
     await tester.pumpAndSettle();
-    expect(find.text('Ward 12 SOS Escalation: Narayanan'), findsOneWidget);
+    expect(find.text('Ward 12 SOS Escalation: Harry'), findsOneWidget);
     expect(find.text('Dispatch Volunteer Escort Now'), findsOneWidget);
 
     await tester.ensureVisible(find.text('Dispatch Volunteer Escort Now'));
@@ -398,7 +429,7 @@ void main() {
     await tester.tap(find.text('Mark Resolved').last);
     await tester.pumpAndSettle();
     expect(repo.sosPhase, SosPhase.idle);
-    expect(find.text('Ward 12 SOS Escalation: Narayanan'), findsNothing);
+    expect(find.text('Ward 12 SOS Escalation: Harry'), findsNothing);
   });
 
   testWidgets(
@@ -446,7 +477,7 @@ void main() {
   });
 
   testWidgets(
-      'How are you feeling today mood buttons persist locally and update UI',
+      'Mood section is removed from Simple and Intermediate while Extra-Large Text stays active',
       (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     final prefs = await SharedPreferences.getInstance();
@@ -454,22 +485,24 @@ void main() {
     final repo = EcosystemRepository(prefs: prefs, startAuthenticated: true);
     addTearDown(repo.dispose);
 
-    await tester.pumpWidget(_buildTestApp(repo));
+    await tester.pumpWidget(_buildTestApp(repo, prefs: prefs));
     await tester.pumpAndSettle();
 
-    await tester.ensureVisible(find.text('Okay'));
-    await tester.tap(find.text('Okay'));
+    expect(find.text('How are you feeling today?'), findsNothing);
+    expect(find.text('Extra-Large Text'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Extra-Large Text'));
+    await tester.tap(find.text('Extra-Large Text'));
+    await tester.pumpAndSettle();
+    expect(repo.extraLargeText, isTrue);
+
+    await tester.ensureVisible(find.text('View: Simple'));
+    await tester.tap(find.text('View: Simple'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Intermediate Mode (Guided Cards)'));
     await tester.pumpAndSettle();
 
-    expect(repo.mood, MoodOption.okay);
-    expect(find.textContaining('Saved (OKAY)'), findsOneWidget);
-    expect(prefs.getString('wecare_mood'), 'okay');
-
-    await tester.ensureVisible(find.text('Lonely'));
-    await tester.tap(find.text('Lonely'));
-    await tester.pumpAndSettle();
-    expect(repo.mood, MoodOption.lonely);
-    expect(prefs.getString('wecare_mood'), 'lonely');
+    expect(find.text('How are you feeling today?'), findsNothing);
   });
 
   testWidgets(

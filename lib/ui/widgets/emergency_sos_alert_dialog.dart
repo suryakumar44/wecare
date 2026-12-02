@@ -382,7 +382,7 @@ class EmergencySosAlertDialog extends StatelessWidget {
                   ] else ...[
                     ElevatedButton.icon(
                       onPressed: () {
-                        launchService.callPhone('+91 98450 00014');
+                        launchService.callPhone('+91 8281363016');
                       },
                       style: ElevatedButton.styleFrom(
                         backgroundColor: WeCareColors.sosCrimsonDark,

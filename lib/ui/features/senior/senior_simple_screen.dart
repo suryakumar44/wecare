@@ -13,15 +13,15 @@ class SeniorSimpleScreen extends StatelessWidget {
     required this.repository,
     required this.speechService,
     required this.launchService,
-    required this.onOpenVoiceMitr,
-    this.onRunVoicePhrase,
+    required this.onOpenJose,
+    this.onRunJosePhrase,
   });
 
   final EcosystemRepository repository;
   final VoiceSpeechService speechService;
   final ExternalLaunchService launchService;
-  final VoidCallback onOpenVoiceMitr;
-  final ValueChanged<String>? onRunVoicePhrase;
+  final VoidCallback onOpenJose;
+  final ValueChanged<String>? onRunJosePhrase;
 
   @override
   Widget build(BuildContext context) {
@@ -30,7 +30,7 @@ class SeniorSimpleScreen extends StatelessWidget {
     final allMedsDone = repository.dueMedicinesCount == 0;
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 96),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -54,7 +54,7 @@ class SeniorSimpleScreen extends StatelessWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Jozz highlighted: ${repository.highlightedControlLabel ?? "Button"}',
+                      'Jose highlighted: ${repository.highlightedControlLabel ?? "Button"}',
                       style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
@@ -148,7 +148,7 @@ class SeniorSimpleScreen extends StatelessWidget {
           ),
           const SizedBox(height: 14),
 
-          // 2. TALK TO WECARE (VOICE MITR)
+          // 2. TALK TO JOSE (AI COMPANION)
           Container(
             padding: const EdgeInsets.all(18),
             decoration: WeCareDecorations.calmCard(
@@ -163,9 +163,9 @@ class SeniorSimpleScreen extends StatelessWidget {
                   button: true,
                   excludeSemantics: true,
                   label:
-                      '${l10n.tapToSpeak}. Handles medicines, plumber, groceries and scam checks by voice.',
+                      'Talk to Jose. Handles medicines, plumber, calls and daily chat by voice.',
                   child: InkWell(
-                    onTap: onOpenVoiceMitr,
+                    onTap: onOpenJose,
                     focusColor: WeCareColors.calmIndigo.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(16),
                     child: Row(
@@ -182,12 +182,12 @@ class SeniorSimpleScreen extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                l10n.tapToSpeak,
+                                'Talk to Jose',
                                 style: Theme.of(context).textTheme.titleLarge,
                               ),
                               const SizedBox(height: 2),
                               const Text(
-                                'Just speak naturally — calls contacts, checks medicines & acts hands-free right here',
+                                'Open Jose voice & chat — calls contacts, manages medicines & helps anytime',
                                 style: TextStyle(
                                   fontSize: 16,
                                   color: WeCareColors.inkMuted,
@@ -206,22 +206,23 @@ class SeniorSimpleScreen extends StatelessWidget {
                   runSpacing: 8,
                   children: [
                     _QuickVoicePill(
-                      label: '"Call daughter Meera"',
-                      onTap: () => onRunVoicePhrase != null
-                          ? onRunVoicePhrase!('Call my daughter Meera')
-                          : onOpenVoiceMitr(),
+                      label: '"Call Surya"',
+                      onTap: () => onRunJosePhrase != null
+                          ? onRunJosePhrase!('Call Surya')
+                          : onOpenJose(),
                     ),
                     _QuickVoicePill(
                       label: '"Medicine schedule"',
-                      onTap: () => onRunVoicePhrase != null
-                          ? onRunVoicePhrase!('What is my medicine schedule?')
-                          : onOpenVoiceMitr(),
+                      onTap: () => onRunJosePhrase != null
+                          ? onRunJosePhrase!('What is my medicine schedule?')
+                          : onOpenJose(),
                     ),
                     _QuickVoicePill(
                       label: '"My tap is leaking"',
-                      onTap: () => onRunVoicePhrase != null
-                          ? onRunVoicePhrase!('My kitchen tap is leaking, send a plumber')
-                          : onOpenVoiceMitr(),
+                      onTap: () => onRunJosePhrase != null
+                          ? onRunJosePhrase!(
+                              'My kitchen tap is leaking, send a plumber')
+                          : onOpenJose(),
                     ),
                   ],
                 ),
@@ -314,11 +315,11 @@ class SeniorSimpleScreen extends StatelessWidget {
                       foregroundColor: WeCareColors.calmIndigo,
                     ),
                     icon: const CalmAvatarBadge(
-                      initials: 'M',
+                      initials: 'S',
                       backgroundColor: WeCareColors.calmIndigo,
                       radius: 15,
                     ),
-                    label: const Text('Call Daughter Meera'),
+                    label: const Text('Call Family Surya'),
                   ),
                 ),
               ],
@@ -402,8 +403,6 @@ class SeniorSimpleScreen extends StatelessWidget {
                     ),
                   ],
                 ),
-                const SizedBox(height: 14),
-                MoodCheckInSection(repository: repository),
               ],
             ),
           ),
@@ -427,7 +426,7 @@ class _QuickVoicePill extends StatelessWidget {
     return Semantics(
       button: true,
       excludeSemantics: true,
-      label: 'Open Voice Mitr to say $label',
+      label: 'Open Jose to say $label',
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 56),
         child: ActionChip(

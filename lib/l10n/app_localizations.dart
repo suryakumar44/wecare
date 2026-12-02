@@ -213,7 +213,7 @@ abstract class AppLocalizations {
   /// No description provided for @sosDispatchedTo.
   ///
   /// In en, this message translates to:
-  /// **'Alert sent to Neighbour Rajesh (180m away), Daughter Meera, and Medical Card shared.'**
+  /// **'Alert sent to Neighbour Justin (180m away), Surya, and Medical Card shared.'**
   String get sosDispatchedTo;
 
   /// No description provided for @sosResolvedButton.
@@ -471,7 +471,7 @@ abstract class AppLocalizations {
   /// No description provided for @modeLockedNote.
   ///
   /// In en, this message translates to:
-  /// **'Screen view is locked by Daughter Meera for your comfort.'**
+  /// **'Screen view is locked by Surya for your comfort.'**
   String get modeLockedNote;
 
   /// No description provided for @silverWisdomTitle.

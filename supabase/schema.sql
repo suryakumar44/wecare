@@ -311,10 +311,10 @@ insert into public.seniors (
   id, name, age, blood_group, conditions, allergies, address,
   emergency_contact_name, emergency_contact_phone
 ) values (
-  'senior_narayanan', 'Narayanan', 72, 'O+ Positive',
+  'senior_narayanan', 'Harry', 72, 'O+ Positive',
   'Hypertension (BP) & Type 2 Diabetes', 'Penicillin (Severe)',
   'House #14, 2nd Cross, Green Park, Indiranagar Ward 12',
-  'Meera (Daughter — Bengaluru)', '+91 98450 11223'
+  'Surya (Family — Bengaluru)', '+91 6238025057'
 ) on conflict (id) do nothing;
 
 insert into public.medicines (id, senior_id, name, dosage, slot_label, hour_24, minute_60)
@@ -326,14 +326,14 @@ on conflict (id) do nothing;
 
 insert into public.linked_neighbours (id, senior_id, name, phone, distance_label, house_label, is_primary)
 values
-  ('nbr_rajesh', 'senior_narayanan', 'Rajesh (Next Door)', '+91 98450 78219', '180m away', 'House #12', true),
-  ('nbr_anitha', 'senior_narayanan', 'Anitha (Backup)', '+91 97312 44102', '220m away', 'House #16', false)
+  ('nbr_rajesh', 'senior_narayanan', 'Justin (Next Door)', '+91 9495973951', '180m away', 'House #12', true),
+  ('nbr_anitha', 'senior_narayanan', 'Sayooj (Backup)', '+91 7736282748', '220m away', 'House #16', false)
 on conflict (id) do nothing;
 
 insert into public.service_partners (id, name, category, fixed_rate_label, fixed_fee_inr, phone)
 values
-  ('partner_pharmacy', 'Sree Krishna Pharmacy', 'Medicines & Refills', 'Free Delivery', 0, '+91 98451 22340'),
-  ('partner_plumber', 'Fixed-Rate Plumber Rajesh', 'Home Repair (Plumber / Electrician)', '₹150 Fixed Visit', 150, '+91 98452 33410'),
-  ('partner_groceries', 'Green Park Kirana & Tiffin', 'Groceries & Home Meals', '₹90 / Meal • Free Drop', 90, '+91 98453 44510'),
-  ('partner_auto', 'Colony Auto Stand (Ramesh)', 'Senior Travel & Clinic Auto', 'Meter + ₹0 Fee', 0, '+91 98454 55610')
+  ('partner_pharmacy', 'Sree Krishna Pharmacy', 'Medicines & Refills', 'Free Delivery', 0, '+91 6238025057'),
+  ('partner_plumber', 'Fixed-Rate Plumber Justin', 'Home Repair (Plumber / Electrician)', '₹150 Fixed Visit', 150, '+91 9495973951'),
+  ('partner_groceries', 'Green Park Kirana & Tiffin', 'Groceries & Home Meals', '₹90 / Meal • Free Drop', 90, '+91 7736282748'),
+  ('partner_auto', 'Colony Auto Stand (Sayooj)', 'Senior Travel & Clinic Auto', 'Meter + ₹0 Fee', 0, '+91 7736282748')
 on conflict (id) do nothing;

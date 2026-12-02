@@ -25,7 +25,7 @@ class SeniorAuthScreen extends StatefulWidget {
 
 class _SeniorAuthScreenState extends State<SeniorAuthScreen> {
   final TextEditingController _phoneCtrl = TextEditingController(
-    text: '9845000014',
+    text: '8281363016',
   );
   final TextEditingController _otpCtrl = TextEditingController();
   bool _otpSent = false;
@@ -34,7 +34,7 @@ class _SeniorAuthScreenState extends State<SeniorAuthScreen> {
   // 3-Step Assisted Setup controllers
   int _step = 1;
   final TextEditingController _nameCtrl = TextEditingController(
-    text: 'Narayanan',
+    text: 'Harry',
   );
   final TextEditingController _ageCtrl = TextEditingController(text: '72');
   SeniorViewMode _selectedMode = SeniorViewMode.simple;
@@ -49,16 +49,16 @@ class _SeniorAuthScreenState extends State<SeniorAuthScreen> {
   );
 
   final TextEditingController _nbrNameCtrl = TextEditingController(
-    text: 'Rajesh (Next Door)',
+    text: 'Justin (Next Door)',
   );
   final TextEditingController _nbrPhoneCtrl = TextEditingController(
-    text: '+91 98450 78219',
+    text: '+91 9495973951',
   );
   final TextEditingController _kinNameCtrl = TextEditingController(
-    text: 'Meera (Daughter — Bengaluru)',
+    text: 'Surya (Family — Bengaluru)',
   );
   final TextEditingController _kinPhoneCtrl = TextEditingController(
-    text: '+91 98450 11223',
+    text: '+91 6238025057',
   );
 
   @override
@@ -101,7 +101,7 @@ class _SeniorAuthScreenState extends State<SeniorAuthScreen> {
               localeCode: widget.repository.localeCode,
               readSummary: widget.isSetupFlow
                   ? 'Step $_step of 3. Fill in simple details or ask your child to help.'
-                  : 'Ask Meera for her Family QR code, or sign in with your 10 digit phone number. Never type a password.',
+                  : 'Ask Surya for the Family QR code, or sign in with your 10 digit phone number. Never type a password.',
             ),
             Expanded(
               child: SingleChildScrollView(
@@ -137,7 +137,7 @@ class _SeniorAuthScreenState extends State<SeniorAuthScreen> {
               ),
               const SizedBox(height: 6),
               const Text(
-                'Easiest way: Daughter Meera shows her QR code — 1 scan logs you in with zero typing.',
+                'Easiest way: Family member Surya shows the QR code — 1 scan logs you in with zero typing.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 16, color: WeCareColors.inkMuted),
               ),

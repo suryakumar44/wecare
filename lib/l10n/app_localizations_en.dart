@@ -65,7 +65,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get sosDispatchedTo =>
-      'Alert sent to Neighbour Rajesh (180m away), Daughter Meera, and Medical Card shared.';
+      'Alert sent to Neighbour Justin (180m away), Surya, and Medical Card shared.';
 
   @override
   String get sosResolvedButton => 'Mark Safe & Close Alert';
@@ -205,7 +205,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get modeLockedNote =>
-      'Screen view is locked by Daughter Meera for your comfort.';
+      'Screen view is locked by Surya for your comfort.';
 
   @override
   String get silverWisdomTitle => 'Silver Wisdom Exchange';

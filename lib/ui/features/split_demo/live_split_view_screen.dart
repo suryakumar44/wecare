@@ -128,7 +128,7 @@ class LiveSplitViewScreen extends StatelessWidget {
                     width: cardWidth,
                     child: _SplitColumnCard(
                       headerColor: WeCareColors.deepSageAccessible,
-                      title: '1. Senior Phone (Narayanan, 72)',
+                      title: '1. Senior Phone (Harry, 72)',
                       body: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -159,7 +159,7 @@ class LiveSplitViewScreen extends StatelessWidget {
                     width: cardWidth,
                     child: _SplitColumnCard(
                       headerColor: WeCareColors.calmIndigo,
-                      title: '2. Remote Child (Meera)',
+                      title: '2. Remote Family (Surya)',
                       body: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -203,7 +203,7 @@ class LiveSplitViewScreen extends StatelessWidget {
                     width: cardWidth,
                     child: _SplitColumnCard(
                       headerColor: WeCareColors.whatsAppGreen,
-                      title: '3. Zero-App Neighbour (Rajesh)',
+                      title: '3. Zero-App Neighbour (Justin)',
                       body: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -218,7 +218,7 @@ class LiveSplitViewScreen extends StatelessWidget {
                           const SizedBox(height: 8),
                           Text(
                             sosActive || repository.missedCheckInAlertActive
-                                ? 'Incoming WhatsApp SOS:\n"Narayanan (House #14, 180m) needs help! Blood O+, Penicillin allergy."'
+                                ? 'Incoming WhatsApp SOS:\n"Harry (House #14, 180m) needs help! Blood O+, Penicillin allergy."'
                                 : 'Standby for SOS / check-in nudges (${repository.primaryNeighbour.phone}).',
                             style: const TextStyle(fontSize: 16, height: 1.4),
                           ),
@@ -227,7 +227,7 @@ class LiveSplitViewScreen extends StatelessWidget {
                             onPressed: () => launchService.openWhatsApp(
                               phoneNumber: repository.primaryNeighbour.phone,
                               message:
-                                  'WeCare SOS: Narayanan (House #14) needs help!',
+                                  'WeCare SOS: Harry (House #14) needs help!',
                             ),
                             style: ElevatedButton.styleFrom(
                               backgroundColor: WeCareColors.whatsAppGreen,

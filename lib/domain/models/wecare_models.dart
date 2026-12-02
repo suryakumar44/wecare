@@ -27,6 +27,7 @@ enum SeniorSubRoute {
   services,
   silverWisdom,
   safeDigitalHelper,
+  joseAssistant,
 }
 
 enum MoodOption {

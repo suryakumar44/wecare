@@ -23,7 +23,7 @@ class SeniorIntermediateScreen extends StatelessWidget {
     final medsSummary = l10n.medsDueCount(repository.dueMedicinesCount);
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 96),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -185,8 +185,6 @@ class SeniorIntermediateScreen extends StatelessWidget {
                     ),
                   ],
                 ),
-                const SizedBox(height: 14),
-                MoodCheckInSection(repository: repository),
               ],
             ),
           ),
@@ -219,8 +217,7 @@ class SeniorIntermediateScreen extends StatelessWidget {
             icon: Icons.volunteer_activism_rounded,
             accentColor: WeCareColors.terracottaDark,
             softBg: WeCareColors.terracottaSoftBg,
-            onTap: () =>
-                repository.setSeniorSubRoute(SeniorSubRoute.silverWisdom),
+            comingSoon: true,
           ),
           const SizedBox(height: 12),
           _PillarCard(
@@ -229,8 +226,7 @@ class SeniorIntermediateScreen extends StatelessWidget {
             icon: Icons.verified_user_rounded,
             accentColor: WeCareColors.calmIndigo,
             softBg: WeCareColors.indigoSoftBg,
-            onTap: () =>
-                repository.setSeniorSubRoute(SeniorSubRoute.safeDigitalHelper),
+            comingSoon: true,
           ),
         ],
       ),
@@ -245,7 +241,8 @@ class _PillarCard extends StatelessWidget {
     required this.icon,
     required this.accentColor,
     required this.softBg,
-    required this.onTap,
+    this.onTap,
+    this.comingSoon = false,
   });
 
   final String title;
@@ -253,10 +250,101 @@ class _PillarCard extends StatelessWidget {
   final IconData icon;
   final Color accentColor;
   final Color softBg;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
+  final bool comingSoon;
 
   @override
   Widget build(BuildContext context) {
+    final effectiveAccent = comingSoon ? WeCareColors.inkMuted : accentColor;
+    final effectiveSoftBg = comingSoon ? WeCareColors.surfaceSubtle : softBg;
+
+    final cardContent = Container(
+      constraints: const BoxConstraints(minHeight: 92),
+      padding: const EdgeInsets.all(18),
+      decoration: WeCareDecorations.calmCard(
+        color: comingSoon ? WeCareColors.surfaceSubtle : WeCareColors.cardWhite,
+        borderColor:
+            comingSoon ? WeCareColors.strongBorder : WeCareColors.warmBorder,
+      ),
+      child: Row(
+        children: [
+          CalmIconMedallion(
+            icon: icon,
+            iconColor: effectiveAccent,
+            backgroundColor: effectiveSoftBg,
+            size: 56,
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                        color: comingSoon
+                            ? WeCareColors.inkMuted
+                            : WeCareColors.charcoalInk,
+                      ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    color: WeCareColors.inkMuted,
+                  ),
+                ),
+                if (comingSoon) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: WeCareColors.amberSoftBg,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: WeCareColors.amberBorder,
+                        width: 1.25,
+                      ),
+                    ),
+                    child: const Text(
+                      'Coming Soon',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: WeCareColors.charcoalInk,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (!comingSoon)
+            Icon(Icons.arrow_forward_ios_rounded, color: accentColor)
+          else
+            const Icon(
+              Icons.lock_clock_rounded,
+              color: WeCareColors.inkMuted,
+              size: 24,
+            ),
+        ],
+      ),
+    );
+
+    if (comingSoon || onTap == null) {
+      return Semantics(
+        button: true,
+        enabled: false,
+        excludeSemantics: true,
+        label: '$title. Coming soon. $subtitle',
+        child: cardContent,
+      );
+    }
+
     return Semantics(
       button: true,
       excludeSemantics: true,
@@ -265,44 +353,7 @@ class _PillarCard extends StatelessWidget {
         onTap: onTap,
         focusColor: WeCareColors.calmIndigo.withValues(alpha: 0.14),
         borderRadius: BorderRadius.circular(24),
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 92),
-          padding: const EdgeInsets.all(18),
-          decoration: WeCareDecorations.calmCard(
-            borderColor: WeCareColors.warmBorder,
-          ),
-          child: Row(
-            children: [
-              CalmIconMedallion(
-                icon: icon,
-                iconColor: accentColor,
-                backgroundColor: softBg,
-                size: 56,
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      subtitle,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        color: WeCareColors.inkMuted,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Icon(Icons.arrow_forward_ios_rounded, color: accentColor),
-            ],
-          ),
-        ),
+        child: cardContent,
       ),
     );
   }

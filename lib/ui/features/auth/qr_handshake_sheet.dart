@@ -75,7 +75,7 @@ class _QrHandshakeSheetBodyState extends State<_QrHandshakeSheetBody> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   const Text(
-                    'Seniors never type passwords. Daughter Meera or Ward 12 RWA scans once to pre-fill Medical Card, medicines, and Linked Neighbours.',
+                    'Seniors never type passwords. Surya or Ward 12 RWA scans once to pre-fill Medical Card, medicines, and Linked Neighbours.',
                     style: TextStyle(fontSize: 17, color: WeCareColors.inkMuted),
                   ),
                   const SizedBox(height: 14),
@@ -106,7 +106,7 @@ class _QrHandshakeSheetBodyState extends State<_QrHandshakeSheetBody> {
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            _qrPaired ? 'Paired: Narayanan' : 'WECARE-W12-N14',
+                            _qrPaired ? 'Paired: Harry' : 'WECARE-W12-N14',
                             style: const TextStyle(
                               fontSize: 14,
                               fontWeight: FontWeight.w700,
@@ -150,7 +150,7 @@ class _QrHandshakeSheetBodyState extends State<_QrHandshakeSheetBody> {
               runSpacing: 10,
               children: [
                 _ProfileButton(
-                  label: 'Senior: Narayanan (72)',
+                  label: 'Senior: Harry (72)',
                   selected: widget.repository.activeRole == AppRole.senior,
                   onTap: () {
                     widget.repository.setActiveRole(AppRole.senior);
@@ -158,7 +158,7 @@ class _QrHandshakeSheetBodyState extends State<_QrHandshakeSheetBody> {
                   },
                 ),
                 _ProfileButton(
-                  label: 'Child: Meera (Bengaluru)',
+                  label: 'Family: Surya (Bengaluru)',
                   selected: widget.repository.activeRole == AppRole.child,
                   onTap: () {
                     widget.repository.setActiveRole(AppRole.child);

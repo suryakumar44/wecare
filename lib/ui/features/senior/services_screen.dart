@@ -45,7 +45,7 @@ class _ServicesScreenState extends State<ServicesScreen> {
         ),
         Expanded(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -117,7 +117,7 @@ class _ServicesScreenState extends State<ServicesScreen> {
                                           widget.launchService.openWhatsApp(
                                         phoneNumber: nbr.phone,
                                         message:
-                                            'Namaste ${nbr.name}, this is Narayanan (House #14). Could you please help me for a moment?',
+                                            'Namaste ${nbr.name}, this is Harry (House #14). Could you please help me for a moment?',
                                       ),
                                       style: ElevatedButton.styleFrom(
                                         backgroundColor:
@@ -197,7 +197,7 @@ class _ServicesScreenState extends State<ServicesScreen> {
                             label: const Padding(
                               padding: EdgeInsets.symmetric(vertical: 6),
                               child: Text(
-                                'Child Pays Remotely (Meera)',
+                                'Child Pays Remotely (Surya)',
                                 style: TextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.w700,

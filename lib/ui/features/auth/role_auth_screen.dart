@@ -47,8 +47,8 @@ class _RoleAuthScreenState extends State<RoleAuthScreen> {
       _nameCtrl.text = 'Suresh Nair & Aarav Sharma';
       _emailOrPhoneCtrl.text = 'admin@ward12rwa.org';
     } else {
-      _nameCtrl.text = 'Meera Nair';
-      _emailOrPhoneCtrl.text = 'meera.care@greenpark.in';
+      _nameCtrl.text = 'Surya';
+      _emailOrPhoneCtrl.text = '+91 6238025057';
     }
   }
 

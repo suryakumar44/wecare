@@ -104,7 +104,7 @@ class _ChildDashboardScreenState extends State<ChildDashboardScreen>
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'Remote Family Care — Meera (Bengaluru)',
+                      'Remote Family Care — Surya (Bengaluru)',
                       style: TextStyle(
                         fontSize: 20,
                         fontWeight: FontWeight.w800,
@@ -112,7 +112,7 @@ class _ChildDashboardScreenState extends State<ChildDashboardScreen>
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Appa: ${repository.medicalCard.seniorName} (${repository.medicalCard.age}) • Green Park #14',
+                      'Senior: ${repository.medicalCard.seniorName} (${repository.medicalCard.age}) • Green Park #14',
                       style: const TextStyle(
                         fontSize: 16,
                         color: WeCareColors.inkMuted,
@@ -126,9 +126,9 @@ class _ChildDashboardScreenState extends State<ChildDashboardScreen>
                   children: [
                     ElevatedButton.icon(
                       onPressed: () =>
-                          launchService.callPhone('+91 98450 00014'),
+                          launchService.callPhone('+91 8281363016'),
                       icon: const Icon(Icons.call_rounded),
-                      label: const Text('Call Appa'),
+                      label: const Text('Call Harry'),
                     ),
                     OutlinedButton.icon(
                       onPressed: () => showQrHandshakeAndProfileSheet(
@@ -187,7 +187,7 @@ class _ChildDashboardScreenState extends State<ChildDashboardScreen>
                     Text(
                       sosActive
                           ? 'Linked Neighbour ${repository.primaryNeighbour.name} alerted • Blood: ${repository.medicalCard.bloodGroup} • ${repository.medicalCard.address}'
-                          : 'Linked Neighbour ${repository.primaryNeighbour.name} notified. Call or message Rajesh directly if needed:',
+                          : 'Linked Neighbour ${repository.primaryNeighbour.name} notified. Call or message directly if needed:',
                       style: const TextStyle(fontSize: 17),
                     ),
                     if (repository.sosRespondedByAdmin != null) ...[
@@ -223,7 +223,7 @@ class _ChildDashboardScreenState extends State<ChildDashboardScreen>
                             launchService.openWhatsApp(
                               phoneNumber: repository.primaryNeighbour.phone,
                               message:
-                                  'Hi ${repository.primaryNeighbour.name}, this is Meera. Could you please check on Appa at ${repository.medicalCard.address}?',
+                                  'Hi ${repository.primaryNeighbour.name}, this is Surya. Could you please check on ${repository.medicalCard.seniorName} at ${repository.medicalCard.address}?',
                             );
                           },
                           style: ElevatedButton.styleFrom(

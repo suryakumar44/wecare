@@ -4,10 +4,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wecare/data/repositories/ecosystem_repository.dart';
 import 'package:wecare/data/services/alarm_ringer_service.dart';
 import 'package:wecare/data/services/external_launch_service.dart';
-import 'package:wecare/data/services/jozz_assistant_controller.dart';
+import 'package:wecare/data/services/jose_assistant_controller.dart';
+import 'package:wecare/data/services/jose_audio_io_service.dart';
+import 'package:wecare/data/services/jose_gemini_live_service.dart';
+import 'package:wecare/data/services/jose_storage_service.dart';
+import 'package:wecare/data/services/jose_tool_executor.dart';
 import 'package:wecare/data/services/local_medicine_notification_service.dart';
 import 'package:wecare/data/services/supabase_sync_service.dart';
-import 'package:wecare/data/services/voice_intent_service.dart';
 import 'package:wecare/data/services/voice_speech_service.dart';
 import 'package:wecare/domain/models/wecare_models.dart';
 import 'package:wecare/l10n/app_localizations.dart';
@@ -19,6 +22,7 @@ import 'package:wecare/ui/features/auth/role_auth_screen.dart';
 import 'package:wecare/ui/features/auth/senior_auth_screen.dart';
 import 'package:wecare/ui/features/auth/welcome_screen.dart';
 import 'package:wecare/ui/features/child/child_dashboard_screen.dart';
+import 'package:wecare/ui/features/senior/jose_assistant_screen.dart';
 import 'package:wecare/ui/features/senior/medicines_screen.dart';
 import 'package:wecare/ui/features/senior/safe_digital_helper_screen.dart';
 import 'package:wecare/ui/features/senior/senior_intermediate_screen.dart';
@@ -44,7 +48,7 @@ Future<void> main() async {
   await repo.initializeServices();
 
   runApp(
-    WeCareApp(repository: repo),
+    WeCareApp(repository: repo, prefs: prefs),
   );
 }
 
@@ -52,15 +56,19 @@ class WeCareApp extends StatefulWidget {
   const WeCareApp({
     super.key,
     this.repository,
-    this.intentService,
+    this.prefs,
     this.speechService,
     this.launchService,
+    this.joseController,
+    this.enablePlatformPlugins = true,
   });
 
   final EcosystemRepository? repository;
-  final VoiceIntentService? intentService;
+  final SharedPreferences? prefs;
   final VoiceSpeechService? speechService;
   final ExternalLaunchService? launchService;
+  final JoseAssistantController? joseController;
+  final bool enablePlatformPlugins;
 
   @override
   State<WeCareApp> createState() => _WeCareAppState();
@@ -68,50 +76,48 @@ class WeCareApp extends StatefulWidget {
 
 class _WeCareAppState extends State<WeCareApp> {
   late final EcosystemRepository _repository;
-  late final VoiceIntentService _intentService;
   late final VoiceSpeechService _speechService;
   late final ExternalLaunchService _launchService;
-  late final JozzAssistantController _jozzController;
+  late final JoseAssistantController _joseController;
   late final bool _ownsRepository;
+  late final bool _ownsJoseController;
 
   @override
   void initState() {
     super.initState();
     _ownsRepository = widget.repository == null;
     _repository = widget.repository ?? EcosystemRepository();
-    _intentService = widget.intentService ??
-        VoiceIntentService(
-          apiKey: _repository.geminiApiKey,
-          provider: _repository.aiProvider,
+    _speechService = widget.speechService ??
+        VoiceSpeechService(
+          enablePlatformPlugins: widget.enablePlatformPlugins,
         );
-    _speechService = widget.speechService ?? VoiceSpeechService();
     _launchService = widget.launchService ?? const ExternalLaunchService();
-    _jozzController = JozzAssistantController(
-      repository: _repository,
-      intentService: _intentService,
-      speechService: _speechService,
-      launchService: _launchService,
-      requireWakeWord: false,
-    );
-    _repository.addListener(_syncGeminiKey);
+    _ownsJoseController = widget.joseController == null;
+    _joseController = widget.joseController ??
+        JoseAssistantController(
+          repository: _repository,
+          storage: JoseStorageService(prefs: widget.prefs),
+          audioIo: JoseAudioIoService(
+            enablePlatformPlugins: widget.enablePlatformPlugins,
+          ),
+          geminiLive: JoseGeminiLiveService(),
+          toolExecutor: JoseToolExecutor(
+            repository: _repository,
+            launchService: _launchService,
+          ),
+          enablePlatformPermissions: widget.enablePlatformPlugins,
+          enableLiveConnection: widget.enablePlatformPlugins,
+        );
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _jozzController.ensureStarted();
+      _joseController.initialize();
     });
-  }
-
-  void _syncGeminiKey() {
-    if (_intentService.apiKey != _repository.geminiApiKey) {
-      _intentService.setApiKey(_repository.geminiApiKey);
-    }
-    if (_intentService.provider != _repository.aiProvider) {
-      _intentService.setProvider(_repository.aiProvider);
-    }
   }
 
   @override
   void dispose() {
-    _repository.removeListener(_syncGeminiKey);
-    _jozzController.dispose();
+    if (_ownsJoseController) {
+      _joseController.dispose();
+    }
     if (_ownsRepository) {
       _repository.dispose();
     }
@@ -150,10 +156,9 @@ class _WeCareAppState extends State<WeCareApp> {
           ],
           home: WeCareShell(
             repository: _repository,
-            intentService: _intentService,
             speechService: _speechService,
             launchService: _launchService,
-            jozzController: _jozzController,
+            joseController: _joseController,
           ),
         );
       },
@@ -165,17 +170,15 @@ class WeCareShell extends StatefulWidget {
   const WeCareShell({
     super.key,
     required this.repository,
-    required this.intentService,
     required this.speechService,
     required this.launchService,
-    required this.jozzController,
+    required this.joseController,
   });
 
   final EcosystemRepository repository;
-  final VoiceIntentService intentService;
   final VoiceSpeechService speechService;
   final ExternalLaunchService launchService;
-  final JozzAssistantController jozzController;
+  final JoseAssistantController joseController;
 
   @override
   State<WeCareShell> createState() => _WeCareShellState();
@@ -183,10 +186,9 @@ class WeCareShell extends StatefulWidget {
 
 class _WeCareShellState extends State<WeCareShell> {
   EcosystemRepository get repository => widget.repository;
-  VoiceIntentService get intentService => widget.intentService;
   VoiceSpeechService get speechService => widget.speechService;
   ExternalLaunchService get launchService => widget.launchService;
-  JozzAssistantController get jozzController => widget.jozzController;
+  JoseAssistantController get joseController => widget.joseController;
 
   bool _medAlarmDialogOpen = false;
   bool _medSyncScheduled = false;
@@ -383,6 +385,14 @@ class _WeCareShellState extends State<WeCareShell> {
 
     return Scaffold(
       backgroundColor: WeCareColors.warmIvory,
+      floatingActionButton: isSenior &&
+              repository.seniorSubRoute != SeniorSubRoute.joseAssistant
+          ? JoseCircularTriggerButton(
+              onPressed: () =>
+                  repository.setSeniorSubRoute(SeniorSubRoute.joseAssistant),
+            )
+          : null,
+      floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
       body: SafeArea(
         child: Column(
           children: [
@@ -393,17 +403,6 @@ class _WeCareShellState extends State<WeCareShell> {
             Expanded(
               child: _buildRoleBody(context),
             ),
-            if (isSenior)
-              PersistentVoiceMitrBar(
-                jozzController: jozzController,
-                onOpenVoiceMitr: () {
-                  if (jozzController.isPaused) {
-                    jozzController.wakeWithGreeting();
-                  } else {
-                    jozzController.interruptAndListen();
-                  }
-                },
-              ),
           ],
         ),
       ),
@@ -420,11 +419,15 @@ class _WeCareShellState extends State<WeCareShell> {
                     repository: repository,
                     speechService: speechService,
                     launchService: launchService,
-                    onOpenVoiceMitr: () => jozzController.wakeWithGreeting(),
-                    onRunVoicePhrase: (phrase) => jozzController.handleSpokenInput(
-                      phrase,
-                      bypassWakeCheck: true,
+                    onOpenJose: () => repository.setSeniorSubRoute(
+                      SeniorSubRoute.joseAssistant,
                     ),
+                    onRunJosePhrase: (phrase) {
+                      repository.setSeniorSubRoute(
+                        SeniorSubRoute.joseAssistant,
+                      );
+                      joseController.sendTextMessage(phrase);
+                    },
                   )
                 : SeniorIntermediateScreen(
                     repository: repository,
@@ -450,6 +453,13 @@ class _WeCareShellState extends State<WeCareShell> {
             return SafeDigitalHelperScreen(
               repository: repository,
               speechService: speechService,
+            );
+          case SeniorSubRoute.joseAssistant:
+            return JoseAssistantScreen(
+              controller: joseController,
+              onBackHome: () => repository.setSeniorSubRoute(
+                SeniorSubRoute.home,
+              ),
             );
         }
       case AppRole.child:

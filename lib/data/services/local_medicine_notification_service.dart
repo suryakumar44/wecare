@@ -131,7 +131,9 @@ class LocalMedicineNotificationService {
     }
 
     try {
-      await _plugin.cancelAll();
+      for (var id = 1000; id < 1200; id++) {
+        await _plugin.cancel(id: id);
+      }
       final now = tz.TZDateTime.now(tz.local);
       final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin>();
@@ -258,7 +260,7 @@ class LocalMedicineNotificationService {
     required String seniorName,
     required String address,
     required bool isCountdown,
-    String recipientLabel = 'Meera (Family)',
+    String recipientLabel = 'Surya (Family)',
   }) async {
     sosNotificationSentCount += 1;
     if (!_initialized || !_enablePlatformPlugin || kIsWeb) {
@@ -294,5 +296,59 @@ class LocalMedicineNotificationService {
         payload: 'sos_alert',
       );
     } catch (_) {}
+  }
+
+  /// Schedules a one-off reminder or alarm created by Jose.
+  Future<void> scheduleOneOffReminder({
+    required String reminderId,
+    required String title,
+    required String body,
+    required DateTime scheduledAt,
+  }) async {
+    if (!_initialized || !_enablePlatformPlugin || kIsWeb) {
+      return;
+    }
+    if (!scheduledAt.isAfter(DateTime.now())) {
+      return;
+    }
+    try {
+      final notifId = 50000 + (reminderId.hashCode.abs() % 40000);
+      final scheduledDate = tz.TZDateTime.from(scheduledAt, tz.local);
+      final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      var useExact = false;
+      try {
+        useExact =
+            await androidPlugin?.canScheduleExactNotifications() ?? false;
+      } catch (_) {
+        useExact = false;
+      }
+
+      const details = NotificationDetails(
+        android: AndroidNotificationDetails(
+          'wecare_jose_reminders_v1',
+          'Jose Reminders & Alarms',
+          channelDescription:
+              'Personal reminders and alarms scheduled with Jose',
+          importance: Importance.high,
+          priority: Priority.high,
+        ),
+        iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true),
+      );
+
+      await _plugin.zonedSchedule(
+        id: notifId,
+        title: title,
+        body: body,
+        scheduledDate: scheduledDate,
+        notificationDetails: details,
+        androidScheduleMode: useExact
+            ? AndroidScheduleMode.exactAllowWhileIdle
+            : AndroidScheduleMode.inexactAllowWhileIdle,
+        payload: reminderId,
+      );
+    } catch (e) {
+      debugPrint('Skipping Jose reminder notification: $e');
+    }
   }
 }

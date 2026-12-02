@@ -63,18 +63,18 @@ class EcosystemRepository extends ChangeNotifier {
   final List<WeCareAccount> _accounts = <WeCareAccount>[
     const WeCareAccount(
       id: 'acc_senior_narayanan',
-      fullName: 'Narayanan (72)',
+      fullName: 'Harry (72)',
       role: AppRole.senior,
-      contact: '+91 98450 00014',
+      contact: '+91 8281363016',
       wardLabel: 'House #14, Green Park, Ward 12',
       subtitle: 'Senior Account • Mobile App (WECARE-W12-N14)',
     ),
     const WeCareAccount(
       id: 'acc_family_meera',
-      fullName: 'Meera Nair',
+      fullName: 'Surya',
       role: AppRole.child,
-      contact: 'meera.care@greenpark.in',
-      wardLabel: 'Bengaluru • Daughter Caregiver',
+      contact: '+91 6238025057',
+      wardLabel: 'Bengaluru • Family Caregiver',
       subtitle: 'Family Member Account • Mobile App',
     ),
     const WeCareAccount(
@@ -133,14 +133,14 @@ class EcosystemRepository extends ChangeNotifier {
   final List<String> _pendingOfflineMedicineIds = <String>[];
 
   MedicalCardInfo _medicalCard = const MedicalCardInfo(
-    seniorName: 'Narayanan',
+    seniorName: 'Harry',
     age: 72,
     bloodGroup: 'O+ Positive',
     conditions: 'Hypertension (BP) & Type 2 Diabetes',
     allergies: 'Penicillin (Severe)',
     address: 'House #14, 2nd Cross, Green Park, Indiranagar Ward 12',
-    emergencyContactName: 'Meera (Daughter — Bengaluru)',
-    emergencyContactPhone: '+91 98450 11223',
+    emergencyContactName: 'Surya (Family — Bengaluru)',
+    emergencyContactPhone: '+91 6238025057',
   );
 
   final List<MedicineItem> _medicines = <MedicineItem>[
@@ -176,16 +176,16 @@ class EcosystemRepository extends ChangeNotifier {
   final List<LinkedNeighbour> _linkedNeighbours = <LinkedNeighbour>[
     const LinkedNeighbour(
       id: 'nbr_rajesh',
-      name: 'Rajesh (Next Door)',
-      phone: '+91 98450 78219',
+      name: 'Justin (Next Door)',
+      phone: '+91 9495973951',
       distanceLabel: '180m away',
       houseLabel: 'House #12',
       isPrimary: true,
     ),
     const LinkedNeighbour(
       id: 'nbr_anitha',
-      name: 'Anitha (Backup)',
-      phone: '+91 97312 44102',
+      name: 'Sayooj (Backup)',
+      phone: '+91 7736282748',
       distanceLabel: '220m away',
       houseLabel: 'House #16',
       isPrimary: false,
@@ -199,16 +199,16 @@ class EcosystemRepository extends ChangeNotifier {
       category: 'Medicines & Refills',
       fixedRateLabel: 'Free Delivery',
       fixedFeeInr: 0,
-      phone: '+91 98451 22340',
+      phone: '+91 6238025057',
       verifiedByRwa: true,
     ),
     ServicePartner(
       id: 'partner_plumber',
-      name: 'Fixed-Rate Plumber Rajesh',
+      name: 'Fixed-Rate Plumber Justin',
       category: 'Home Repair (Plumber / Electrician)',
       fixedRateLabel: '₹150 Fixed Visit',
       fixedFeeInr: 150,
-      phone: '+91 98452 33410',
+      phone: '+91 9495973951',
       verifiedByRwa: true,
     ),
     ServicePartner(
@@ -217,16 +217,16 @@ class EcosystemRepository extends ChangeNotifier {
       category: 'Groceries & Home Meals',
       fixedRateLabel: '₹90 / Meal • Free Drop',
       fixedFeeInr: 90,
-      phone: '+91 98453 44510',
+      phone: '+91 7736282748',
       verifiedByRwa: true,
     ),
     ServicePartner(
       id: 'partner_auto',
-      name: 'Colony Auto Stand (Ramesh)',
+      name: 'Colony Auto Stand (Sayooj)',
       category: 'Senior Travel & Clinic Auto',
       fixedRateLabel: 'Meter + ₹0 Fee',
       fixedFeeInr: 0,
-      phone: '+91 98454 55610',
+      phone: '+91 7736282748',
       verifiedByRwa: true,
     ),
   ];
@@ -235,7 +235,7 @@ class EcosystemRepository extends ChangeNotifier {
     const ServiceRequest(
       id: 'req_initial_plumber',
       title: 'Kitchen Tap Leak Repair',
-      partnerName: 'Fixed-Rate Plumber Rajesh',
+      partnerName: 'Fixed-Rate Plumber Justin',
       feeInr: 150,
       paymentOption: PaymentOption.childPaysRemotely,
       escortRequested: true,
@@ -309,8 +309,8 @@ class EcosystemRepository extends ChangeNotifier {
   final List<WisdomExchangeSession> _volunteerSessions = <WisdomExchangeSession>[
     const WisdomExchangeSession(
       id: 'ses_upi',
-      title: 'Guide Narayanan (72) on ₹0 UPI Practice & Safe Payments',
-      partnerName: 'Narayanan (House #14)',
+      title: 'Guide Harry (72) on ₹0 UPI Practice & Safe Payments',
+      partnerName: 'Harry (House #14)',
       scheduleLabel: 'Tomorrow, 4:00 PM • 15 mins',
       isSeniorTeaching: false,
       accepted: false,
@@ -318,7 +318,7 @@ class EcosystemRepository extends ChangeNotifier {
     const WisdomExchangeSession(
       id: 'ses_wood',
       title: 'Learn Basic Woodworking & Traditional Cooking Tips',
-      partnerName: 'Narayanan (House #14)',
+      partnerName: 'Harry (House #14)',
       scheduleLabel: 'Saturday, 5:00 PM • 15 mins',
       isSeniorTeaching: true,
       accepted: false,
@@ -1671,7 +1671,7 @@ class EcosystemRepository extends ChangeNotifier {
     if (index == -1) return;
     _serviceRequests[index] = _serviceRequests[index].copyWith(
       paidByChild: true,
-      statusLabel: 'Paid Remotely by Meera ✓ • Partner Dispatched',
+      statusLabel: 'Paid Remotely by Surya ✓ • Partner Dispatched',
     );
     notifyListeners();
   }
@@ -2121,7 +2121,7 @@ class EcosystemRepository extends ChangeNotifier {
       case 'take_medicine_button':
         return 'Take Medicine';
       case 'call_meera_button':
-        return 'Call Daughter Meera';
+        return 'Call Family Surya';
       case 'check_in_button':
         return "I'm Doing Good Today";
       case 'extra_large_text_chip':
@@ -2174,18 +2174,20 @@ class EcosystemRepository extends ChangeNotifier {
         ta: 'அவசர உதவி எண் 112-ஐ இப்போது அழைக்கிறேன்.',
       );
     }
-    if (lower.contains('meera') ||
+    if (lower.contains('surya') ||
+        lower.contains('meera') ||
         lower.contains('daughter') ||
+        lower.contains('family') ||
         lower.contains('മീര') ||
         lower.contains('मीरा') ||
         lower.contains('மீரா')) {
       await launchService?.callPhone(_medicalCard.emergencyContactPhone);
       return VoiceIntentService.tr(
         _localeCode,
-        en: 'Calling your daughter Meera right now.',
-        hi: 'अभी आपकी बेटी मीरा को कॉल कर रहा हूँ।',
-        ml: 'നിങ്ങളുടെ മകൾ മീരയെ ഇപ്പോൾ വിളിക്കുന്നു.',
-        ta: 'உங்கள் மகள் மீராவை இப்போது அழைக்கிறேன்.',
+        en: 'Calling Surya right now.',
+        hi: 'अभी सूर्या को कॉल कर रहा हूँ।',
+        ml: 'സൂര്യയെ ഇപ്പോൾ വിളിക്കുന്നു.',
+        ta: 'சூர்யாவை இப்போது அழைக்கிறேன்.',
       );
     }
     for (final nbr in _linkedNeighbours) {

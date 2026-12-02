@@ -1,14 +1,17 @@
-import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wecare/data/repositories/ecosystem_repository.dart';
 import 'package:wecare/data/services/external_launch_service.dart';
-import 'package:wecare/data/services/jozz_assistant_controller.dart';
+import 'package:wecare/data/services/jose_assistant_controller.dart';
+import 'package:wecare/data/services/jose_audio_io_service.dart';
+import 'package:wecare/data/services/jose_gemini_live_service.dart';
+import 'package:wecare/data/services/jose_storage_service.dart';
+import 'package:wecare/data/services/jose_tool_executor.dart';
 import 'package:wecare/data/services/local_medicine_notification_service.dart';
 import 'package:wecare/data/services/scam_detector_service.dart';
 import 'package:wecare/data/services/voice_intent_service.dart';
 import 'package:wecare/data/services/voice_speech_service.dart';
+import 'package:wecare/domain/models/jose_models.dart';
 import 'package:wecare/domain/models/wecare_models.dart';
 
 class _FakeExternalLaunchService extends ExternalLaunchService {
@@ -302,32 +305,8 @@ void main() {
     });
   });
 
-  group('Jozz wake-word, contacts calling, and full-app hands-free flow', () {
-    test('parses Jozz and Hey Jozz wake phrases and strips trailing command', () {
-      final onlyWake = VoiceIntentService.parseWakePhrase('Hey Jozz');
-      expect(onlyWake.detected, isTrue);
-      expect(onlyWake.commandText, isEmpty);
-
-      final bareWake = VoiceIntentService.parseWakePhrase('jozz');
-      expect(bareWake.detected, isTrue);
-      expect(bareWake.commandText, isEmpty);
-
-      final withCommand =
-          VoiceIntentService.parseWakePhrase('Hey Jozz, call my daughter');
-      expect(withCommand.detected, isTrue);
-      expect(withCommand.commandText, 'call my daughter');
-
-      final sttVariant =
-          VoiceIntentService.parseWakePhrase('hey joss what is my medicine schedule');
-      expect(sttVariant.detected, isTrue);
-      expect(sttVariant.commandText, 'what is my medicine schedule');
-
-      final unrelated =
-          VoiceIntentService.parseWakePhrase('The weather looks nice today');
-      expect(unrelated.detected, isFalse);
-    });
-
-    test('Jozz wakes on Hey Jozz, greets user by name, runs multi-turn actions, and sleeps on Bye Jozz',
+  group('Jose AI Companion integrated actions', () {
+    test('executes medicine, call, WhatsApp, service, SOS, and UI tools on WeCare repository',
         () async {
       TestWidgetsFlutterBinding.ensureInitialized();
       final repo = EcosystemRepository(startAuthenticated: true);
@@ -337,206 +316,154 @@ void main() {
           DeviceContactMatch(name: 'Harish Kumar', phone: '+91 99001 12233'),
         ],
       );
-      final jozz = JozzAssistantController(
+      final executor = JoseToolExecutor(
         repository: repo,
-        intentService: VoiceIntentService(apiKey: ''),
-        speechService: VoiceSpeechService(enablePlatformPlugins: false),
         launchService: fakeLauncher,
       );
-      addTearDown(jozz.dispose);
 
-      // Background speech without wake word is ignored in standby.
-      await jozz.handleSpokenInput('Pass me the newspaper please');
-      expect(jozz.isAwake, isFalse);
+      var reminders = <JoseReminderItem>[];
+      JoseLanguage switchedLang = JoseLanguage.auto;
+      var endedSummary = '';
 
-      // Wake word greets with "Hi {username}!"
-      await jozz.handleSpokenInput('Hey Jozz');
-      expect(jozz.isAwake, isTrue);
-      expect(jozz.messages.last.text, contains('Hi Narayanan'));
+      Future<Map<String, dynamic>> runTool(
+        String name, [
+        Map<String, dynamic> args = const {},
+      ]) {
+        return executor.execute(
+          call: GeminiToolCall(id: 'id_$name', name: name, args: args),
+          reminders: reminders,
+          onSaveReminders: (items) async => reminders = items,
+          onSwitchLanguage: (lang) async => switchedLang = lang,
+          onEndConversation: (summary) async => endedSummary = summary,
+        );
+      }
 
-      // Active conversation without repeating wake word: medicine schedule
-      await jozz.handleSpokenInput('What is my medicine schedule?');
-      expect(repo.seniorSubRoute, SeniorSubRoute.medicines);
-      expect(jozz.messages.last.text, contains('Morning BP Tablet'));
-
-      // Mark specific medicine taken
-      await jozz.handleSpokenInput('I took my Vitamin D');
+      // 1. Mark specific medicine taken
+      final medRes = await runTool(
+        'mark_medicine_taken',
+        {'medicineName': 'Vitamin D'},
+      );
+      expect(medRes['status'], 'marked_taken');
       expect(
         repo.medicines.firstWhere((m) => m.id == 'med_vitd').taken,
         isTrue,
       );
 
-      // Call device contact by name
-      await jozz.handleSpokenInput('Call Harish');
-      expect(fakeLauncher.calledNumbers, contains('+91 99001 12233'));
-      expect(jozz.messages.last.text, contains('Harish Kumar'));
-
-      // Live scam shield analysis
-      await jozz.handleSpokenInput(
-        'Someone called saying CBI digital arrest and asked for Aadhaar',
-      );
-      expect(repo.seniorSubRoute, SeniorSubRoute.safeDigitalHelper);
-      expect(repo.lastScamAnalysis?.verdict, ScamVerdict.danger);
-
-      // Sleep back to standby
-      await jozz.handleSpokenInput('Bye Jozz');
-      expect(jozz.isAwake, isFalse);
-    });
-
-    test('responds in selected local language, highlights specific buttons, and stays awake continuously when sheet is open',
-        () async {
-      TestWidgetsFlutterBinding.ensureInitialized();
-      final repo = EcosystemRepository(startAuthenticated: true);
-      addTearDown(repo.dispose);
-      final fakeLauncher = _FakeExternalLaunchService();
-      final jozz = JozzAssistantController(
-        repository: repo,
-        intentService: VoiceIntentService(apiKey: ''),
-        speechService: VoiceSpeechService(enablePlatformPlugins: false),
-        launchService: fakeLauncher,
-      );
-      addTearDown(jozz.dispose);
-
-      // Switch selected language to Malayalam ('ml')
-      await repo.setLocaleCode('ml');
-      jozz.setSheetOpen(true);
-      await jozz.wakeWithGreeting();
-      expect(jozz.isAwake, isTrue);
-      expect(jozz.messages.last.text, contains('ജോസ്'));
-
-      // Ask to find a specific button in Malayalam
-      await jozz.handleSpokenInput('SOS ബട്ടൺ എവിടെയാണ്?');
-      expect(repo.highlightedControlId, 'sos_button');
-      expect(jozz.messages.last.text, contains('NEED HELP NOW'));
-
-      // Ask to call a neighbour in Malayalam
-      await jozz.handleSpokenInput('രാജേഷിനെ വിളിക്കൂ');
-      expect(fakeLauncher.calledNumbers, contains('+91 98450 78219'));
-      expect(jozz.messages.last.text, contains('വിളിക്കുന്നു'));
-
-      // Verify Switch to Hindi responds in Hindi
-      await repo.setLocaleCode('hi');
-      await jozz.handleSpokenInput('मीरा को कॉल करो');
-      expect(fakeLauncher.calledNumbers, contains('+91 98450 11223'));
-      expect(jozz.messages.last.text, contains('मीरा'));
-    });
-
-    test('works directly without wake word when requireWakeWord is false and supports Gemini/HF JSON',
-        () async {
-      TestWidgetsFlutterBinding.ensureInitialized();
-      final repo = EcosystemRepository(startAuthenticated: true);
-      addTearDown(repo.dispose);
-      final fakeLauncher = _FakeExternalLaunchService();
-
-      final mockClient = MockClient((request) async {
-        expect(request.url.host, contains('generativelanguage.googleapis.com'));
-        return http.Response(
-          jsonEncode({
-            'candidates': [
-              {
-                'content': {
-                  'parts': [
-                    {
-                      'text': jsonEncode({
-                        'action': 'markMorningMedicineTaken',
-                        'locale': null,
-                        'mode': null,
-                        'targetName': null,
-                        'payloadText': null,
-                        'targetBool': null,
-                        'reply':
-                            'Well done Narayanan! I marked your morning tablet taken right away.',
-                      }),
-                    },
-                  ],
-                },
-              },
-            ],
-          }),
-          200,
-        );
+      // 2. Schedule new medicine
+      final schedRes = await runTool('schedule_medicine', {
+        'name': 'Zincovit',
+        'dosage': '1 Tablet',
+        'times': ['14:05'],
+        'frequency': 'Twice daily',
       });
-
-      final controller = JozzAssistantController(
-        repository: repo,
-        intentService: VoiceIntentService(
-          httpClient: mockClient,
-          apiKey: 'test-gemini-key',
-          provider: VoiceAiProvider.gemini,
+      expect(schedRes['status'], 'scheduled');
+      expect(
+        repo.medicines.any(
+          (m) => m.name == 'Zincovit' && m.hour24 == 14 && m.minute == 5,
         ),
-        speechService: VoiceSpeechService(enablePlatformPlugins: false),
-        launchService: fakeLauncher,
-        requireWakeWord: false,
+        isTrue,
       );
-      addTearDown(controller.dispose);
 
-      await controller.handleSpokenInput('I took my morning tablet');
-      expect(repo.medicines.first.taken, isTrue);
-      expect(controller.messages.last.usedGemini, isTrue);
-      expect(controller.messages.last.text, contains('Well done Narayanan'));
-    });
+      // 3. Call family Surya & device contact Harish
+      final callSurya = await runTool('call_contact', {'query': 'Surya'});
+      expect(callSurya['status'], 'call_initiated');
+      expect(fakeLauncher.calledNumbers, contains('+91 6238025057'));
 
-    test('parses Hugging Face OpenAI-compatible JSON responses cleanly',
-        () async {
-      final mockClient = MockClient((request) async {
-        expect(request.url.host, 'router.huggingface.co');
-        return http.Response(
-          jsonEncode({
-            'choices': [
-              {
-                'message': {
-                  'content':
-                      '```json\n{"action":"openServices","locale":null,"mode":null,"targetName":null,"payloadText":null,"targetBool":null,"reply":"Opening your verified local services now."}\n```',
-                },
-              },
-            ],
-          }),
-          200,
-        );
+      final callHarish = await runTool('call_contact', {'query': 'Harish'});
+      expect(callHarish['status'], 'call_initiated');
+      expect(fakeLauncher.calledNumbers, contains('+91 99001 12233'));
+
+      // 4. WhatsApp message to neighbour Justin
+      final waRes = await runTool('send_whatsapp_message', {
+        'query': 'Justin',
+        'message': 'Please drop by at 5 PM',
       });
+      expect(waRes['status'], 'whatsapp_opened');
+      expect(fakeLauncher.whatsAppNumbers, contains('+91 9495973951'));
 
-      final hfService = VoiceIntentService(
-        httpClient: mockClient,
-        apiKey: 'hf_test_token',
-        provider: VoiceAiProvider.huggingFace,
-      );
-      final plan = await hfService.resolveIntent('I need groceries');
-      expect(plan.usedGemini, isTrue);
-      expect(plan.actionType, VoiceActionType.openServices);
-      expect(plan.spokenReply, contains('verified local services'));
+      // 5. Book local plumber service
+      final beforeReqs = repo.serviceRequests.length;
+      final svcRes = await runTool('request_local_service', {
+        'serviceType': 'plumber',
+        'title': 'Kitchen Tap Leak',
+      });
+      expect(svcRes['status'], 'service_requested');
+      expect(repo.serviceRequests.length, beforeReqs + 1);
+
+      // 6. Log wellness & toggle Extra-Large Text & switch language
+      await runTool('log_wellness_good');
+      expect(repo.checkedInToday, isTrue);
+
+      await runTool('set_extra_large_text', {'enabled': true});
+      expect(repo.extraLargeText, isTrue);
+
+      await runTool('set_language', {'language': 'ml'});
+      expect(switchedLang, JoseLanguage.malayalam);
+      expect(repo.localeCode, 'ml');
+
+      // 7. Highlight SOS button & trigger/cancel SOS
+      await runTool('highlight_button', {'controlId': 'sos_button'});
+      expect(repo.highlightedControlId, 'sos_button');
+
+      await runTool('trigger_sos');
+      expect(repo.sosPhase, SosPhase.countdown);
+
+      await runTool('cancel_sos');
+      expect(repo.sosPhase, SosPhase.idle);
+
+      // 8. Save note & end conversation
+      final noteRes = await runTool('save_voice_note', {
+        'title': 'Doctor Question',
+        'content': 'Ask Dr. Nair about evening dose',
+      });
+      expect(noteRes['status'], 'note_saved');
+      expect(reminders, hasLength(1));
+
+      await runTool('end_conversation', {'summary': 'Checked meds & booked plumber'});
+      expect(endedSummary, 'Checked meds & booked plumber');
     });
 
-    test('understands Malayalam, Tamil, Hindi & general conversation automatically without wake word',
+    test('JoseAssistantController initializes from storage and handles tool callbacks',
         () async {
       TestWidgetsFlutterBinding.ensureInitialized();
-      final repo = EcosystemRepository(startAuthenticated: true);
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final repo = EcosystemRepository(prefs: prefs, startAuthenticated: true);
       addTearDown(repo.dispose);
+
       final fakeLauncher = _FakeExternalLaunchService();
-      final controller = JozzAssistantController(
+      final liveService = JoseGeminiLiveService();
+      final controller = JoseAssistantController(
         repository: repo,
-        intentService: VoiceIntentService(apiKey: ''),
-        speechService: VoiceSpeechService(enablePlatformPlugins: false),
-        launchService: fakeLauncher,
-        requireWakeWord: false,
+        storage: JoseStorageService(prefs: prefs),
+        audioIo: JoseAudioIoService(enablePlatformPlugins: false),
+        geminiLive: liveService,
+        toolExecutor: JoseToolExecutor(
+          repository: repo,
+          launchService: fakeLauncher,
+        ),
+        enablePlatformPermissions: false,
       );
       addTearDown(controller.dispose);
 
-      // Spoken Malayalam automatically detected -> marks morning medicine & replies in Malayalam
-      await controller.handleSpokenInput('ഞാൻ രാവിലത്തെ മരുന്ന് കഴിച്ചു');
-      expect(repo.medicines.first.taken, isTrue);
-      expect(controller.messages.last.text, contains('രേഖപ്പെടുത്തി'));
+      await controller.initialize();
+      expect(controller.phase, JoseAssistantPhase.standby);
+      expect(controller.settings.userName, 'Harry');
 
-      // Spoken Tamil open-ended weather/daily question -> replies in Tamil
-      await controller.handleSpokenInput('இன்று மழை பெய்யுமா?');
-      expect(controller.messages.last.text, contains('அமைதியான'));
-
-      // Spoken Hindi health complaint -> replies empathetically in Hindi
-      await controller.handleSpokenInput('मुझे बहुत सिरदर्द हो रहा है');
-      expect(controller.messages.last.text, contains('आराम'));
-
-      // Spoken Malayalam open-ended conversation about food -> replies in Malayalam
-      await controller.handleSpokenInput('എനിക്ക് ചായ കുടിക്കണം');
-      expect(controller.messages.last.text, contains('വെള്ളം'));
+      // Simulate Gemini Live tool call arriving for log_wellness_good
+      liveService.onToolCalls?.call([
+        GeminiToolCall(
+          id: 'tc_1',
+          name: 'log_wellness_good',
+          args: const {},
+        ),
+      ]);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(repo.checkedInToday, isTrue);
+      expect(
+        controller.messages.any((m) => m.sender == JoseMessageSender.systemTool),
+        isTrue,
+      );
     });
 
     test('parses 12h/24h/Material-formatted alarm times and saves medicine alarms',
