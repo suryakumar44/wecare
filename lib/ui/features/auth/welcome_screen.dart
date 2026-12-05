@@ -123,10 +123,11 @@ class WelcomeScreen extends StatelessWidget {
               _WelcomeRoleCard(
                 title: 'I Am a Senior Citizen',
                 subtitle:
-                    'Mobile App • Zero passwords via Family QR or phone number',
+                    'Mobile App • Zero passwords via Family QR, OTP or 4-digit PIN',
                 icon: Icons.elderly_rounded,
                 accentColor: WeCareColors.deepSageAccessible,
                 softBg: WeCareColors.sageSoftBg,
+                cardDecoration: WeCareDecorations.emeraldCard(),
                 onTap: () => repository.setAuthStage(AuthEntryStage.seniorAuth),
               ),
               const SizedBox(height: 12),
@@ -139,6 +140,7 @@ class WelcomeScreen extends StatelessWidget {
                 icon: Icons.family_restroom_rounded,
                 accentColor: WeCareColors.calmIndigo,
                 softBg: WeCareColors.indigoSoftBg,
+                cardDecoration: WeCareDecorations.cobaltCard(),
                 onTap: () => repository.setAuthStage(AuthEntryStage.familyAuth),
               ),
               const SizedBox(height: 12),
@@ -151,6 +153,7 @@ class WelcomeScreen extends StatelessWidget {
                 icon: Icons.admin_panel_settings_rounded,
                 accentColor: WeCareColors.terracottaDark,
                 softBg: WeCareColors.terracottaSoftBg,
+                cardDecoration: WeCareDecorations.coralCard(),
                 onTap: () => repository.setAuthStage(AuthEntryStage.adminAuth),
               ),
               const SizedBox(height: 20),
@@ -218,6 +221,7 @@ class _WelcomeRoleCard extends StatelessWidget {
     required this.icon,
     required this.accentColor,
     required this.softBg,
+    required this.cardDecoration,
     required this.onTap,
   });
 
@@ -226,6 +230,7 @@ class _WelcomeRoleCard extends StatelessWidget {
   final IconData icon;
   final Color accentColor;
   final Color softBg;
+  final BoxDecoration cardDecoration;
   final VoidCallback onTap;
 
   @override
@@ -241,7 +246,7 @@ class _WelcomeRoleCard extends StatelessWidget {
         child: Container(
           constraints: const BoxConstraints(minHeight: 90),
           padding: const EdgeInsets.all(18),
-          decoration: WeCareDecorations.calmCard(),
+          decoration: cardDecoration,
           child: Row(
             children: [
               CalmIconMedallion(

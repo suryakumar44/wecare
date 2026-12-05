@@ -5,11 +5,15 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../domain/models/jose_models.dart';
+import '../../domain/models/wecare_models.dart';
 import '../repositories/ecosystem_repository.dart';
 import 'jose_audio_io_service.dart';
 import 'jose_gemini_live_service.dart';
 import 'jose_storage_service.dart';
 import 'jose_tool_executor.dart';
+import 'jose_wake_word_service.dart';
+import 'medical_report_ai_service.dart';
+import 'weather_service.dart';
 
 enum JoseAssistantPhase {
   standby,
@@ -27,9 +31,13 @@ class JoseAssistantController extends ChangeNotifier {
     required this.audioIo,
     required this.geminiLive,
     required this.toolExecutor,
+    JoseWakeWordService? wakeWordService,
     this.enablePlatformPermissions = true,
     this.enableLiveConnection = true,
-  }) {
+    DateTime Function()? clock,
+  })  : _wakeWordService = wakeWordService ??
+            JoseWakeWordService(enablePlatformPlugins: enablePlatformPermissions),
+        _clock = clock ?? DateTime.now {
     _wireGeminiCallbacks();
     audioIo.onPlaybackFinished = () {
       if (_phase == JoseAssistantPhase.joseSpeaking) {
@@ -45,8 +53,16 @@ class JoseAssistantController extends ChangeNotifier {
   final JoseAudioIoService audioIo;
   final JoseGeminiLiveService geminiLive;
   final JoseToolExecutor toolExecutor;
+  final JoseWakeWordService _wakeWordService;
   final bool enablePlatformPermissions;
   final bool enableLiveConnection;
+  final DateTime Function() _clock;
+  Timer? _expiryTimer;
+  Timer? _goodbyeTimer;
+
+  bool _handsFreeWakeEnabled = true;
+  bool _openedViaWakeWord = false;
+  bool _pendingGoodbyeShutdown = false;
 
   static const _uuid = Uuid();
 
@@ -70,11 +86,22 @@ class JoseAssistantController extends ChangeNotifier {
   String get liveInputCaption => _liveInputCaption;
   String get liveOutputCaption => _liveOutputCaption;
   String? get statusBanner => _statusBanner;
+  bool get handsFreeWakeEnabled => _handsFreeWakeEnabled;
+  bool get isWakeWordStandbyActive => _wakeWordService.isStandbyEnabled;
+  JoseWakeWordService get wakeWordService => _wakeWordService;
+
+  String get customOverrideApiKey {
+    final custom = _settings.geminiApiKey.trim();
+    if (custom.isNotEmpty) return custom;
+    return repository.geminiApiKey.trim();
+  }
+
+  bool get hasCustomOverrideApiKey => customOverrideApiKey.isNotEmpty;
 
   String get effectiveApiKey {
-    final repoKey = repository.geminiApiKey.trim();
-    if (repoKey.isNotEmpty) return repoKey;
-    return _settings.geminiApiKey.trim();
+    final overrideKey = customOverrideApiKey;
+    if (overrideKey.isNotEmpty) return overrideKey;
+    return JoseConstants.resolvedDefaultGeminiApiKey;
   }
 
   bool get isLiveActive =>
@@ -95,9 +122,125 @@ class JoseAssistantController extends ChangeNotifier {
     _reminders = storage.loadReminders();
     _messages = storage.loadTranscript();
     _memorySummary = storage.loadMemorySummary();
+    _syncLanguageFromRepository();
+    _expiryTimer?.cancel();
+    _expiryTimer = Timer.periodic(
+      const Duration(minutes: 5),
+      (_) => pruneExpiredMessages(),
+    );
     _initialized = true;
     _phase = JoseAssistantPhase.standby;
+    _syncWakeWordStandbyState();
     notifyListeners();
+  }
+
+  Future<void> setHandsFreeWakeEnabled(bool enabled) async {
+    _handsFreeWakeEnabled = enabled;
+    if (!enabled) {
+      await _wakeWordService.stopStandby();
+    } else {
+      _syncWakeWordStandbyState();
+    }
+    notifyListeners();
+  }
+
+  void _syncWakeWordStandbyState() {
+    if (_disposed || !_initialized) return;
+    final shouldListen =
+        _handsFreeWakeEnabled &&
+        !isLiveActive &&
+        repository.authStage == AuthEntryStage.authenticated &&
+        repository.activeRole == AppRole.senior &&
+        repository.seniorSubRoute == SeniorSubRoute.home &&
+        !repository.isSosAlarmRinging &&
+        repository.ringingMedicineAlarm == null;
+
+    if (shouldListen) {
+      if (!_wakeWordService.isStandbyEnabled && enablePlatformPermissions) {
+        unawaited(
+          _wakeWordService.startStandby(
+            language: _settings.language,
+            onWakeDetected: handleWakeWordDetected,
+            onStatusChanged: () {
+              if (!_disposed) notifyListeners();
+            },
+          ),
+        );
+      }
+    } else if (_wakeWordService.isStandbyEnabled) {
+      unawaited(_wakeWordService.stopStandby());
+    }
+  }
+
+  /// Called automatically when the wake-word engine hears "Hey Jose"
+  /// (and also directly invocable in tests to simulate wake-word activation).
+  Future<void> handleWakeWordDetected(String trailingCommand) async {
+    if (_disposed || isLiveActive) return;
+    _openedViaWakeWord = true;
+    _pendingGoodbyeShutdown = false;
+
+    final wasStandbyListening = _wakeWordService.isListening;
+    await _wakeWordService.stopStandby();
+    if (wasStandbyListening && enablePlatformPermissions && !kIsWeb) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+
+    if (repository.activeRole == AppRole.senior &&
+        repository.seniorSubRoute != SeniorSubRoute.joseAssistant) {
+      repository.setSeniorSubRoute(SeniorSubRoute.joseAssistant);
+    }
+
+    await startLiveSession(
+      initialCommand: trailingCommand.trim(),
+      requireMic: true,
+    );
+  }
+
+  Future<void> _returnToStandby({bool fromGoodbye = false}) async {
+    _goodbyeTimer?.cancel();
+    _goodbyeTimer = null;
+    await stopLiveSession();
+    if (fromGoodbye &&
+        _openedViaWakeWord &&
+        repository.activeRole == AppRole.senior &&
+        repository.seniorSubRoute == SeniorSubRoute.joseAssistant) {
+      repository.setSeniorSubRoute(SeniorSubRoute.home);
+    }
+    _openedViaWakeWord = false;
+    _pendingGoodbyeShutdown = false;
+    _syncWakeWordStandbyState();
+    notifyListeners();
+  }
+
+  void _scheduleGoodbyeStandby({Duration delay = const Duration(seconds: 2)}) {
+    _goodbyeTimer?.cancel();
+    _goodbyeTimer = Timer(delay, () {
+      if (!_disposed) {
+        unawaited(_returnToStandby(fromGoodbye: true));
+      }
+    });
+  }
+
+  void _syncLanguageFromRepository() {
+    final desired = JoseLanguage.fromCode(repository.localeCode);
+    if (repository.localeCode != 'en' || _settings.language != JoseLanguage.auto) {
+      if (_settings.language != desired) {
+        _settings = _settings.copyWith(language: desired);
+      }
+    }
+  }
+
+  void pruneExpiredMessages({DateTime? now}) {
+    if (_disposed) return;
+    final filtered = storage.filterFreshTranscript(
+      _messages,
+      now: now ?? _clock(),
+    );
+    if (filtered.length != _messages.length) {
+      _messages = filtered;
+      storage.saveTranscript(_messages);
+      notifyListeners();
+    }
   }
 
   void _onRepositoryChanged() {
@@ -106,6 +249,8 @@ class JoseAssistantController extends ChangeNotifier {
     if (seniorName.isNotEmpty && _settings.userName != seniorName) {
       _settings = _settings.copyWith(userName: seniorName);
     }
+    _syncLanguageFromRepository();
+    _syncWakeWordStandbyState();
   }
 
   void _wireGeminiCallbacks() {
@@ -115,6 +260,7 @@ class JoseAssistantController extends ChangeNotifier {
         _phase = JoseAssistantPhase.connecting;
       } else if (state == LiveConnectionState.disconnected && isLiveActive) {
         _phase = JoseAssistantPhase.standby;
+        _syncWakeWordStandbyState();
       }
       notifyListeners();
     };
@@ -139,7 +285,7 @@ class JoseAssistantController extends ChangeNotifier {
         );
       } catch (e) {
         if (_disposed) return;
-        _statusBanner = 'Voice mic unavailable ($e); you can still type to Jose.';
+        _statusBanner = 'Voice mic unavailable ($e); you can still type to Tom.';
         notifyListeners();
       }
     };
@@ -154,6 +300,9 @@ class JoseAssistantController extends ChangeNotifier {
     geminiLive.onInputTranscript = (chunk) {
       if (_disposed || audioIo.isEchoGuardActive) return;
       _liveInputCaption = '$_liveInputCaption$chunk'.trimLeft();
+      if (GoodbyePhraseMatcher.matches(_liveInputCaption)) {
+        _pendingGoodbyeShutdown = true;
+      }
       notifyListeners();
     };
 
@@ -174,6 +323,11 @@ class JoseAssistantController extends ChangeNotifier {
     geminiLive.onTurnComplete = () {
       if (_disposed) return;
       _commitDraftTranscripts();
+      if (_pendingGoodbyeShutdown) {
+        _scheduleGoodbyeStandby(delay: const Duration(milliseconds: 1400));
+        notifyListeners();
+        return;
+      }
       if (isLiveActive && !audioIo.isEchoGuardActive) {
         _phase = JoseAssistantPhase.listeningContinuous;
       }
@@ -199,11 +353,8 @@ class JoseAssistantController extends ChangeNotifier {
               _memorySummary = summary;
               await storage.saveMemorySummary(summary);
             }
-            Future.delayed(const Duration(seconds: 3), () {
-              if (!_disposed) {
-                stopLiveSession();
-              }
-            });
+            _pendingGoodbyeShutdown = true;
+            _scheduleGoodbyeStandby(delay: const Duration(milliseconds: 2400));
           },
         );
 
@@ -265,6 +416,16 @@ class JoseAssistantController extends ChangeNotifier {
         return 'Language set to ${result['language'] ?? ''}';
       case 'highlight_button':
         return 'Highlighted ${result['label'] ?? 'button'}';
+      case 'get_current_weather':
+        if (result['status'] == 'ok') {
+          final temp = (result['temperatureC'] as num?)?.round();
+          return 'Checked weather: ${temp ?? '--'}°C in ${result['location'] ?? 'your area'}';
+        }
+        return 'Weather check unavailable';
+      case 'get_care_routine':
+        return result['status'] == 'ok'
+            ? 'Loaded daily health recommendations'
+            : 'No health routine uploaded yet';
       default:
         return '$toolName → $status';
     }
@@ -296,7 +457,10 @@ class JoseAssistantController extends ChangeNotifier {
   }
 
   void _appendMessage(JoseConversationMessage msg) {
-    _messages = [..._messages, msg];
+    _messages = storage.filterFreshTranscript(
+      [..._messages, msg],
+      now: _clock(),
+    );
     storage.saveTranscript(_messages);
   }
 
@@ -318,7 +482,7 @@ class JoseAssistantController extends ChangeNotifier {
     final apiKey = effectiveApiKey;
     if (apiKey.isEmpty) {
       _statusBanner =
-          'Please add your Gemini API Key in Jose Settings to talk.';
+          'Please add your Gemini API Key in Tom Settings to talk.';
       notifyListeners();
       return;
     }
@@ -340,10 +504,17 @@ class JoseAssistantController extends ChangeNotifier {
     }
 
     _statusBanner = null;
+    _pendingGoodbyeShutdown = false;
+    final wasStandbyListening = _wakeWordService.isListening;
+    await _wakeWordService.stopStandby();
+    if (wasStandbyListening && enablePlatformPermissions && !kIsWeb) {
+      await Future<void>.delayed(const Duration(milliseconds: 220));
+    }
     _phase = JoseAssistantPhase.connecting;
     notifyListeners();
 
     try {
+      await audioIo.initPlayer().catchError((_) {});
       final effectiveSettings = _settings.copyWith(
         geminiApiKey: apiKey,
         userName: repository.medicalCard.seniorName,
@@ -357,10 +528,22 @@ class JoseAssistantController extends ChangeNotifier {
       );
       if (initialCommand.isNotEmpty) {
         geminiLive.sendTextTurn(initialCommand);
+      } else if (_openedViaWakeWord) {
+        geminiLive.sendTextTurn(
+          'The user just said "Hey Tom" to start hands-free chat. Briefly greet them in one short warm sentence confirming you are listening.',
+        );
       }
     } catch (e) {
-      _statusBanner = 'Could not connect to Jose: $e';
+      if (initialCommand.isNotEmpty &&
+          _looksLikeWeatherQuestion(initialCommand)) {
+        _phase = JoseAssistantPhase.standby;
+        _syncWakeWordStandbyState();
+        await _answerWeatherLocally();
+        return;
+      }
+      _statusBanner = 'Could not connect to Tom: $e';
       _phase = JoseAssistantPhase.standby;
+      _syncWakeWordStandbyState();
       notifyListeners();
     }
   }
@@ -375,11 +558,73 @@ class JoseAssistantController extends ChangeNotifier {
   }
 
   Future<void> stopLiveSession() async {
+    _goodbyeTimer?.cancel();
+    _goodbyeTimer = null;
     _commitDraftTranscripts();
     await audioIo.stopCapture();
     await audioIo.interruptPlayback();
     await geminiLive.disconnect();
     _phase = JoseAssistantPhase.standby;
+    _syncWakeWordStandbyState();
+    notifyListeners();
+  }
+
+  bool _looksLikeWeatherQuestion(String text) {
+    final lower = text.toLowerCase();
+    return const [
+      'weather',
+      'temperature',
+      'forecast',
+      'rain',
+      'umbrella',
+      'humid',
+      'hot outside',
+      'cold outside',
+      'go for a walk',
+      'step outside',
+      'मौसम',
+      'കാലാവസ്ഥ',
+      'வானிலை',
+    ].any(lower.contains);
+  }
+
+  Future<void> _answerWeatherLocally() async {
+    final report =
+        repository.currentWeather ??
+        await repository.refreshWeather(requestPermission: true);
+    if (report == null) {
+      _appendMessage(
+        JoseConversationMessage(
+          id: _uuid.v4(),
+          sender: JoseMessageSender.jose,
+          text:
+              repository.weatherNote ??
+                  'I could not reach the weather service right now. Please check your internet and location settings.',
+          timestamp: DateTime.now(),
+        ),
+      );
+      notifyListeners();
+      return;
+    }
+
+    _appendMessage(
+      JoseConversationMessage(
+        id: _uuid.v4(),
+        sender: JoseMessageSender.systemTool,
+        text:
+            'Checked weather: ${report.temperatureRounded} in ${report.locationLabel}',
+        timestamp: DateTime.now(),
+        toolName: 'get_current_weather',
+      ),
+    );
+    _appendMessage(
+      JoseConversationMessage(
+        id: _uuid.v4(),
+        sender: JoseMessageSender.jose,
+        text: WeatherService.formatJoseAssessment(report),
+        timestamp: DateTime.now(),
+      ),
+    );
     notifyListeners();
   }
 
@@ -397,6 +642,15 @@ class JoseAssistantController extends ChangeNotifier {
       ),
     );
     notifyListeners();
+
+    // If live Gemini session isn't usable (offline/no API key/test mode),
+    // still assess device-location weather directly for weather queries.
+    if (!isLiveActive &&
+        (effectiveApiKey.isEmpty || !enableLiveConnection) &&
+        _looksLikeWeatherQuestion(trimmed)) {
+      await _answerWeatherLocally();
+      return;
+    }
 
     if (!isLiveActive) {
       await startLiveSession(initialCommand: trimmed, requireMic: false);
@@ -427,12 +681,25 @@ class JoseAssistantController extends ChangeNotifier {
         .map((m) => '${m.sender.name}: ${m.text}')
         .join('\n');
 
+    final weather = repository.currentWeather;
+    final weatherBrief = weather == null
+        ? 'Live weather not fetched yet — call get_current_weather if asked about weather.'
+        : WeatherService.formatJoseAssessment(weather);
+    final routine = repository.elderCareRoutine;
+    final routineBrief = routine == null
+        ? 'No custom family medical report routine uploaded yet.'
+        : 'From ${routine.reportTitle}: ${routine.clinicalSummary} | Workouts: ${routine.workouts.join("; ")} | Food: ${routine.foodGuidance.join("; ")} | Hydration: ${routine.hydrationGoal}';
+
     return '''
 Today: $today
 Senior Name: ${repository.medicalCard.seniorName} (Age ${repository.medicalCard.age}, Blood Group ${repository.medicalCard.bloodGroup})
 App Locale: ${repository.localeCode}
 Checked in today ("I'm Doing Good Today"): ${repository.checkedInToday}
 Emergency Contact: ${repository.medicalCard.emergencyContactName} (${repository.medicalCard.emergencyContactPhone})
+Current Local Weather Snapshot:
+$weatherBrief
+AI Health & Daily Routine (uploaded by family):
+$routineBrief
 Linked Neighbours:
 $neighbours
 Scheduled Medicines:
@@ -444,11 +711,14 @@ ${recentTurns.isEmpty ? 'Fresh conversation.' : recentTurns}
   }
 
   Future<void> updateSettings(JoseSettings next) async {
-    _settings = next;
+    final trimmedNextKey = next.geminiApiKey.trim();
+    final keyChanged = trimmedNextKey != _settings.geminiApiKey.trim();
+    _settings = next.copyWith(geminiApiKey: trimmedNextKey);
     await storage.saveSettings(_settings);
-    if (next.geminiApiKey.trim().isNotEmpty &&
-        next.geminiApiKey.trim() != repository.geminiApiKey) {
-      await repository.setGeminiApiKey(next.geminiApiKey.trim());
+    if (keyChanged ||
+        (trimmedNextKey.isNotEmpty &&
+            trimmedNextKey != repository.geminiApiKey)) {
+      await repository.setGeminiApiKey(trimmedNextKey);
     }
     notifyListeners();
   }
@@ -469,9 +739,64 @@ ${recentTurns.isEmpty ? 'Fresh conversation.' : recentTurns}
     notifyListeners();
   }
 
+  /// Has Jose read ONLY the health recommendations aloud in the selected language
+  /// (never reading file names, PDF titles, or report headers).
+  Future<String?> readCareRoutineWithJose() async {
+    await initialize();
+    _syncLanguageFromRepository();
+    final routine = repository.elderCareRoutine;
+    if (routine == null) return null;
+
+    final langCode = repository.localeCode;
+    final langName = switch (langCode.toLowerCase()) {
+      'hi' => 'Hindi (हिन्दी)',
+      'ml' => 'Malayalam (മലയാളം)',
+      'ta' => 'Tamil (தமிழ்)',
+      _ => 'English',
+    };
+
+    if (effectiveApiKey.isNotEmpty && enableLiveConnection) {
+      final prompt =
+          'Read out my daily health recommendations in $langName using get_care_routine. Read ONLY the workout, food, water, and daily habit recommendations. Do NOT say any title or PDF file name.';
+      await sendTextMessage(prompt);
+      return null;
+    }
+
+    final translated = await MedicalReportAiService(
+      enableNetworkCalls: enableLiveConnection,
+    ).formatRecommendationsInLanguage(
+      routine: routine,
+      localeCode: langCode,
+      overrideApiKey: effectiveApiKey,
+    );
+
+    _appendMessage(
+      JoseConversationMessage(
+        id: _uuid.v4(),
+        sender: JoseMessageSender.systemTool,
+        text: 'Loaded daily health recommendations',
+        timestamp: _clock(),
+        toolName: 'get_care_routine',
+      ),
+    );
+    _appendMessage(
+      JoseConversationMessage(
+        id: _uuid.v4(),
+        sender: JoseMessageSender.jose,
+        text: translated,
+        timestamp: _clock(),
+      ),
+    );
+    notifyListeners();
+    return translated;
+  }
+
   @override
   void dispose() {
     _disposed = true;
+    _expiryTimer?.cancel();
+    _goodbyeTimer?.cancel();
+    unawaited(_wakeWordService.dispose());
     repository.removeListener(_onRepositoryChanged);
     audioIo.dispose();
     geminiLive.disconnect();

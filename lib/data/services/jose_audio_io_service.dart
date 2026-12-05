@@ -70,21 +70,33 @@ class JoseAudioIoService {
       throw StateError('Microphone permission not granted.');
     }
 
-    final stream = await recorder.startStream(
-      const RecordConfig(
-        encoder: AudioEncoder.pcm16bits,
-        sampleRate: JoseConstants.inputSampleRate,
-        numChannels: JoseConstants.audioChannels,
-        echoCancel: true,
-        noiseSuppress: true,
-        autoGain: true,
-        androidConfig: AndroidRecordConfig(
-          audioSource: AndroidAudioSource.voiceCommunication,
-          audioManagerMode: AudioManagerMode.modeInCommunication,
-          speakerphone: true,
+    Stream<Uint8List> stream;
+    try {
+      stream = await recorder.startStream(
+        const RecordConfig(
+          encoder: AudioEncoder.pcm16bits,
+          sampleRate: JoseConstants.inputSampleRate,
+          numChannels: JoseConstants.audioChannels,
+          echoCancel: true,
+          noiseSuppress: true,
+          autoGain: true,
+          androidConfig: AndroidRecordConfig(
+            audioSource: AndroidAudioSource.voiceRecognition,
+            audioManagerMode: AudioManagerMode.modeNormal,
+            manageBluetooth: false,
+          ),
         ),
-      ),
-    );
+      );
+    } catch (_) {
+      // Fallback for devices whose HAL rejects hardware voiceRecognition/AEC.
+      stream = await recorder.startStream(
+        const RecordConfig(
+          encoder: AudioEncoder.pcm16bits,
+          sampleRate: JoseConstants.inputSampleRate,
+          numChannels: JoseConstants.audioChannels,
+        ),
+      );
+    }
 
     _isCapturing = true;
     _micSub = stream.listen(

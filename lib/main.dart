@@ -10,8 +10,10 @@ import 'package:wecare/data/services/jose_gemini_live_service.dart';
 import 'package:wecare/data/services/jose_storage_service.dart';
 import 'package:wecare/data/services/jose_tool_executor.dart';
 import 'package:wecare/data/services/local_medicine_notification_service.dart';
+import 'package:wecare/data/services/medical_report_ai_service.dart';
 import 'package:wecare/data/services/supabase_sync_service.dart';
 import 'package:wecare/data/services/voice_speech_service.dart';
+import 'package:wecare/data/services/weather_service.dart';
 import 'package:wecare/domain/models/wecare_models.dart';
 import 'package:wecare/l10n/app_localizations.dart';
 import 'package:wecare/ui/core/wecare_theme.dart';
@@ -39,11 +41,15 @@ Future<void> main() async {
   await supabase.initializeIfConfigured();
   final notifications = LocalMedicineNotificationService();
   final alarmRinger = AlarmRingerService();
+  final weatherService = WeatherService();
+  final medicalReportAiService = MedicalReportAiService();
   final repo = EcosystemRepository(
     prefs: prefs,
     supabaseService: supabase,
     medicineNotifications: notifications,
     alarmRinger: alarmRinger,
+    weatherService: weatherService,
+    medicalReportAiService: medicalReportAiService,
   );
   await repo.initializeServices();
 
@@ -110,6 +116,9 @@ class _WeCareAppState extends State<WeCareApp> {
         );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _joseController.initialize();
+      if (widget.enablePlatformPlugins && _repository.currentWeather == null) {
+        _repository.refreshWeather();
+      }
     });
   }
 
@@ -415,23 +424,65 @@ class _WeCareShellState extends State<WeCareShell> {
         switch (repository.seniorSubRoute) {
           case SeniorSubRoute.home:
             return repository.seniorViewMode == SeniorViewMode.simple
-                ? SeniorSimpleScreen(
-                    repository: repository,
-                    speechService: speechService,
-                    launchService: launchService,
-                    onOpenJose: () => repository.setSeniorSubRoute(
-                      SeniorSubRoute.joseAssistant,
-                    ),
-                    onRunJosePhrase: (phrase) {
-                      repository.setSeniorSubRoute(
+                ? ListenableBuilder(
+                    listenable: joseController,
+                    builder: (context, _) => SeniorSimpleScreen(
+                      repository: repository,
+                      speechService: speechService,
+                      launchService: launchService,
+                      handsFreeWakeEnabled: joseController.handsFreeWakeEnabled,
+                      onToggleHandsFreeWake: () =>
+                          joseController.setHandsFreeWakeEnabled(
+                            !joseController.handsFreeWakeEnabled,
+                          ),
+                      onOpenJose: () => repository.setSeniorSubRoute(
                         SeniorSubRoute.joseAssistant,
-                      );
-                      joseController.sendTextMessage(phrase);
-                    },
+                      ),
+                      onRunJosePhrase: (phrase) {
+                        repository.setSeniorSubRoute(
+                          SeniorSubRoute.joseAssistant,
+                        );
+                        joseController.sendTextMessage(phrase);
+                      },
+                      onReadRoutineWithJose: () async {
+                        repository.setSeniorSubRoute(
+                          SeniorSubRoute.joseAssistant,
+                        );
+                        final localText =
+                            await joseController.readCareRoutineWithJose();
+                        if (localText != null && localText.isNotEmpty) {
+                          await speechService.speakAndWait(
+                            localText,
+                            localeCode: repository.localeCode,
+                          );
+                        }
+                      },
+                    ),
                   )
                 : SeniorIntermediateScreen(
                     repository: repository,
                     speechService: speechService,
+                    onAskJoseWeather: () {
+                      repository.setSeniorSubRoute(
+                        SeniorSubRoute.joseAssistant,
+                      );
+                      joseController.sendTextMessage(
+                        'How is the weather right now? Should I take any precautions?',
+                      );
+                    },
+                    onReadRoutineWithJose: () async {
+                      repository.setSeniorSubRoute(
+                        SeniorSubRoute.joseAssistant,
+                      );
+                      final localText =
+                          await joseController.readCareRoutineWithJose();
+                      if (localText != null && localText.isNotEmpty) {
+                        await speechService.speakAndWait(
+                          localText,
+                          localeCode: repository.localeCode,
+                        );
+                      }
+                    },
                   );
           case SeniorSubRoute.medicines:
             return MedicinesScreen(
@@ -511,12 +562,33 @@ class _CleanConsumerHeader extends StatelessWidget {
         children: [
           Row(
             children: [
-              const ExcludeSemantics(
-                child: CalmIconMedallion(
-                  icon: Icons.volunteer_activism_rounded,
-                  iconColor: Colors.white,
-                  backgroundColor: WeCareColors.deepSageAccessible,
-                  size: 40,
+              ExcludeSemantics(
+                child: Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        WeCareColors.deepSage,
+                        WeCareColors.warmTerracotta,
+                      ],
+                    ),
+                    borderRadius: BorderRadius.circular(14),
+                    boxShadow: [
+                      BoxShadow(
+                        color: WeCareColors.deepSage.withValues(alpha: 0.22),
+                        blurRadius: 8,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: const Icon(
+                    Icons.volunteer_activism_rounded,
+                    color: Colors.white,
+                    size: 24,
+                  ),
                 ),
               ),
               const SizedBox(width: 10),

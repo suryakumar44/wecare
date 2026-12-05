@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../../domain/models/jose_models.dart';
@@ -29,6 +29,7 @@ class JoseGeminiLiveService {
   LiveConnectionState _state = LiveConnectionState.disconnected;
   String? _resumptionHandle;
   bool _manualClose = false;
+  final List<String> _pendingTextTurns = <String>[];
 
   LiveConnectionState get state => _state;
 
@@ -53,6 +54,7 @@ class JoseGeminiLiveService {
 
     await disconnect(clearResumeHandle: resumeHandle == null);
     _manualClose = false;
+    _pendingTextTurns.clear();
     _resumptionHandle = resumeHandle ?? _resumptionHandle;
     _setState(LiveConnectionState.connecting);
 
@@ -61,17 +63,31 @@ class JoseGeminiLiveService {
     );
 
     _channel = WebSocketChannel.connect(uri);
-    await _channel!.ready;
+    await _channel!.ready.timeout(const Duration(seconds: 12));
 
     _wsSub = _channel!.stream.listen(
       _handleServerFrame,
-      onError: (Object err) {
-        onError?.call('Live connection error: $err');
-        _setState(LiveConnectionState.disconnected);
-      },
-      onDone: () {
-        _setState(LiveConnectionState.disconnected);
-      },
+        onError: (Object err) {
+          debugPrint('JoseGeminiLiveService: ws error: $err');
+          _resumptionHandle = null;
+          _pendingTextTurns.clear();
+          onError?.call('Live connection error: $err');
+          _setState(LiveConnectionState.disconnected);
+        },
+        onDone: () {
+          if (!_manualClose) {
+            final code = _channel?.closeCode;
+            final reason = _channel?.closeReason;
+            debugPrint('JoseGeminiLiveService: ws closed code=$code reason=$reason');
+            final detail = (reason != null && reason.isNotEmpty)
+                ? ' ($reason)'
+                : (code != null ? ' (code $code)' : '');
+            _resumptionHandle = null;
+            _pendingTextTurns.clear();
+            onError?.call('Tom connection closed$detail. Tap mic to retry.');
+          }
+          _setState(LiveConnectionState.disconnected);
+        },
     );
 
     _sendSetupFrame(settings: settings, contextBriefing: contextBriefing);
@@ -104,7 +120,7 @@ class JoseGeminiLiveService {
         : 'You are assisting a senior user inside the WeCare Senior Care app.';
 
     final systemPrompt = '''
-You are Jose, a calm, articulate, deeply attentive personal AI companion integrated into WeCare.
+You are Tom, a calm, articulate, deeply attentive personal AI companion integrated into WeCare.
 $userLine
 
 CORE IDENTITY & VOICE PERSONALITY:
@@ -124,6 +140,8 @@ WECARE ACTIONS & REAL TOOL CALLING:
 - Whenever the user needs a plumber, groceries/tiffin, auto/ride, or pharmacy delivery, invoke `request_local_service`.
 - Whenever the user is in danger, fell down, or asks for emergency SOS help, IMMEDIATELY invoke `trigger_sos` (or `cancel_sos` if they say they are safe/cancel).
 - Whenever the user asks to change text size (`set_extra_large_text`), switch view mode (`switch_view_mode`), switch app language (`set_language`), highlight/find a button (`highlight_button`), or navigate (`open_screen`), invoke the corresponding tool.
+- Whenever the user asks about the weather, temperature, rain, humidity, or whether it is safe or pleasant to step outside/go for a walk, ALWAYS invoke `get_current_weather` so you have live local readings from the device's location, and share a calm, practical assessment (what to wear, hydration, umbrella/walk timing).
+- Whenever the user asks you to read or explain their health routine, workout, diet, or water recommendations (from their medical report), ALWAYS invoke `get_care_routine`, speak in the user's selected language, and read ONLY the practical recommendations (workout, food, water, daily habits) — NEVER read out the file name, PDF name, or report title.
 - Note: "Silver Wisdom Exchange" and "Safe Digital Helper / Scam Shield" are currently Coming Soon in WeCare—if asked about them, kindly explain they are coming soon.
 - Never speak internal function or tool names aloud to the user; describe actions naturally.
 - Only call `end_conversation` when the user clearly says goodbye or asks to end the chat.
@@ -437,7 +455,31 @@ $contextBriefing
         {
           'name': 'get_daily_briefing',
           'description':
-              'Gets current local date/time, pending medicines, daily check-in state, service requests, and upcoming reminders.',
+              'Gets current local date/time, pending medicines, daily check-in state, service requests, weather summary, and upcoming reminders.',
+          'parameters': {
+            'type': 'OBJECT',
+            'properties': <String, dynamic>{},
+          },
+        },
+        {
+          'name': 'get_current_weather',
+          'description':
+              'Detects the device\'s current location and retrieves live weather (temperature, feels-like, humidity, wind, rain chance) along with senior-safe outdoor comfort and hydration guidance.',
+          'parameters': {
+            'type': 'OBJECT',
+            'properties': {
+              'refresh': {
+                'type': 'BOOLEAN',
+                'description':
+                    'Set to true to force a fresh device GPS and weather check.',
+              },
+            },
+          },
+        },
+        {
+          'name': 'get_care_routine',
+          'description':
+              'Returns the elder\'s daily workout, nutrition, hydration, and habit recommendations generated from the family-uploaded medical report (omitting file names and report titles for clean voice readout).',
           'parameters': {
             'type': 'OBJECT',
             'properties': <String, dynamic>{},
@@ -445,7 +487,7 @@ $contextBriefing
         },
         {
           'name': 'set_language',
-          'description': 'Switches Jose and WeCare\'s active language preference.',
+          'description': 'Switches Tom and WeCare\'s active language preference.',
           'parameters': {
             'type': 'OBJECT',
             'properties': {
@@ -460,7 +502,7 @@ $contextBriefing
         {
           'name': 'end_conversation',
           'description':
-              'Ends the active voice session and returns Jose to standby.',
+              'Ends the active voice session and returns Tom to standby.',
           'parameters': {
             'type': 'OBJECT',
             'properties': {
@@ -488,11 +530,18 @@ $contextBriefing
   }
 
   /// Sends a typed message or quick command into the active live session.
+  /// Queues the turn automatically if setup handshake is still completing.
   void sendTextTurn(String text) {
-    if (_state != LiveConnectionState.connected || _channel == null) return;
+    final trimmed = text.trim();
+    if (trimmed.isEmpty || _channel == null) return;
+    if (_state == LiveConnectionState.connecting) {
+      _pendingTextTurns.add(trimmed);
+      return;
+    }
+    if (_state != LiveConnectionState.connected) return;
     _sendJson({
       'realtimeInput': {
-        'text': text,
+        'text': trimmed,
       }
     });
   }
@@ -508,12 +557,37 @@ $contextBriefing
   }
 
   void _handleServerFrame(dynamic raw) {
-    final text = raw is String ? raw : utf8.decode(raw as List<int>);
-    final Map<String, dynamic> msg = jsonDecode(text) as Map<String, dynamic>;
+    late final Map<String, dynamic> msg;
+    try {
+      final text = raw is String ? raw : utf8.decode(raw as List<int>);
+      msg = jsonDecode(text) as Map<String, dynamic>;
+    } catch (e) {
+      onError?.call('Received unreadable server message ($e).');
+      return;
+    }
+
+    if (msg.containsKey('error')) {
+      final errObj = msg['error'];
+      final errMsg = errObj is Map<String, dynamic>
+          ? (errObj['message'] as String? ?? jsonEncode(errObj))
+          : errObj.toString();
+      debugPrint('JoseGeminiLiveService: server error: $errMsg');
+      _resumptionHandle = null;
+      onError?.call('Gemini Live error: $errMsg');
+      return;
+    }
 
     if (msg.containsKey('setupComplete')) {
+      debugPrint('JoseGeminiLiveService: setupComplete');
       _setState(LiveConnectionState.connected);
       onSetupComplete?.call();
+      if (_pendingTextTurns.isNotEmpty) {
+        final queued = List<String>.from(_pendingTextTurns);
+        _pendingTextTurns.clear();
+        for (final turn in queued) {
+          sendTextTurn(turn);
+        }
+      }
       return;
     }
 
@@ -589,6 +663,7 @@ $contextBriefing
 
   Future<void> disconnect({bool clearResumeHandle = false}) async {
     _manualClose = true;
+    _pendingTextTurns.clear();
     if (clearResumeHandle) {
       _resumptionHandle = null;
     }

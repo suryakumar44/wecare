@@ -1,6 +1,10 @@
+import 'dart:typed_data';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:wecare/data/repositories/ecosystem_repository.dart';
 import 'package:wecare/data/services/external_launch_service.dart';
+import 'package:wecare/data/services/report_pdf_converter.dart';
 import 'package:wecare/data/services/voice_intent_service.dart';
 import 'package:wecare/domain/models/wecare_models.dart';
 import 'package:wecare/l10n/app_localizations.dart';
@@ -27,6 +31,13 @@ class _ChildDashboardScreenState extends State<ChildDashboardScreen>
     with SosPopupWatcherMixin<ChildDashboardScreen> {
   EcosystemRepository get repository => widget.repository;
   ExternalLaunchService get launchService => widget.launchService;
+
+  Future<void> _showMedicalReportUploadDialog(BuildContext context) async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _MedicalReportUploadDialog(repository: repository),
+    );
+  }
 
   @override
   EcosystemRepository get sosRepository => widget.repository;
@@ -304,10 +315,33 @@ class _ChildDashboardScreenState extends State<ChildDashboardScreen>
                   ),
                 ),
                 const SizedBox(height: 12),
-                OutlinedButton.icon(
-                  onPressed: () => _showAddMedicineDialog(context),
-                  icon: const Icon(Icons.medication_liquid_rounded),
-                  label: const Text('+ Add / Update Medicine Remotely'),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () => _showAddMedicineDialog(context),
+                      icon: const Icon(Icons.medication_liquid_rounded),
+                      label: const Text('+ Add / Update Medicine Remotely'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: repository.medicines.isEmpty
+                          ? null
+                          : () async {
+                              await repository.resetDailyMedicinesNow();
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Refreshed daily medicine intake status for today.',
+                                  ),
+                                ),
+                              );
+                            },
+                      icon: const Icon(Icons.refresh_rounded),
+                      label: const Text('Reset Today\'s Doses'),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 14),
                 const Text(
@@ -424,6 +458,105 @@ class _ChildDashboardScreenState extends State<ChildDashboardScreen>
                       ),
                     );
                   }),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // AI Medical Report Upload & Personalized Routine Generator
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: WeCareDecorations.coralCard(),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Semantics(
+                  header: true,
+                  child: const Text(
+                    'AI Medical Report → Elder Daily Routine',
+                    style: TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w800,
+                      color: WeCareColors.terracottaDark,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Upload Appa\'s medical report (PDF, JPG, PNG, TXT) or enter test highlights. AI builds personalized workout, food & water suggestions on the Elder home screen.',
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    color: WeCareColors.charcoalInk,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 54),
+                  child: ElevatedButton.icon(
+                    onPressed: repository.isGeneratingRoutine
+                        ? null
+                        : () => _showMedicalReportUploadDialog(context),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: WeCareColors.terracottaDark,
+                      foregroundColor: Colors.white,
+                    ),
+                    icon: const Icon(Icons.auto_awesome_rounded),
+                    label: const Text('Upload Medical Report (AI)'),
+                  ),
+                ),
+                if (repository.routineStatusMessage != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    repository.routineStatusMessage!,
+                    style: const TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                      color: WeCareColors.deepSageAccessible,
+                    ),
+                  ),
+                ],
+                if (repository.elderCareRoutine != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: WeCareColors.cardWhite,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: WeCareColors.warmBorder),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Published on Elder Screen: ${repository.elderCareRoutine!.reportTitle}',
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w800,
+                                  color: WeCareColors.deepSageAccessible,
+                                ),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: repository.clearElderRoutine,
+                              child: const Text('Clear'),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${repository.elderCareRoutine!.clinicalSummary}\n'
+                          '• Workout: ${repository.elderCareRoutine!.workouts.first}\n'
+                          '• Food: ${repository.elderCareRoutine!.foodGuidance.first}\n'
+                          '• Water: ${repository.elderCareRoutine!.hydrationGoal}',
+                          style: const TextStyle(fontSize: 15, height: 1.4),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -1135,6 +1268,246 @@ class _RemoteMedicineDialogState extends State<_RemoteMedicineDialog> {
         ElevatedButton(
           onPressed: _saving ? null : _saveAndSync,
           child: Text(_saving ? 'Saving...' : 'Save & Sync Alarm'),
+        ),
+      ],
+    );
+  }
+}
+
+class _MedicalReportUploadDialog extends StatefulWidget {
+  const _MedicalReportUploadDialog({required this.repository});
+
+  final EcosystemRepository repository;
+
+  @override
+  State<_MedicalReportUploadDialog> createState() =>
+      _MedicalReportUploadDialogState();
+}
+
+class _MedicalReportUploadDialogState
+    extends State<_MedicalReportUploadDialog> {
+  final TextEditingController _notesCtrl = TextEditingController();
+  final ImagePicker _imagePicker = ImagePicker();
+  Uint8List? _fileBytes;
+  String? _fileName;
+  bool _wasConvertedToPdf = false;
+  bool _converting = false;
+  String? _error;
+  bool _analyzing = false;
+
+  @override
+  void dispose() {
+    _notesCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _setAndConvertToPdf({
+    required Uint8List rawBytes,
+    required String rawName,
+  }) async {
+    setState(() {
+      _converting = true;
+      _error = null;
+    });
+    try {
+      final converted = await ReportPdfConverter.ensurePdf(
+        bytes: rawBytes,
+        fileName: rawName,
+      );
+      if (!mounted) return;
+      setState(() {
+        _fileBytes = converted.pdfBytes;
+        _fileName = converted.pdfFileName;
+        _wasConvertedToPdf = converted.wasConverted;
+        _converting = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _converting = false;
+        _error = 'Could not convert file to PDF: $e';
+      });
+    }
+  }
+
+  Future<void> _pickFromCameraOrGallery(ImageSource source) async {
+    try {
+      final XFile? photo = await _imagePicker.pickImage(
+        source: source,
+        imageQuality: 88,
+      );
+      if (photo == null) return;
+      final bytes = await photo.readAsBytes();
+      await _setAndConvertToPdf(
+        rawBytes: bytes,
+        rawName: photo.name.isNotEmpty ? photo.name : 'camera_report.jpg',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(
+        () => _error =
+            source == ImageSource.camera
+                ? 'Camera unavailable or permission denied: $e'
+                : 'Could not load photo from gallery: $e',
+      );
+    }
+  }
+
+  Future<void> _pickAnyFile() async {
+    try {
+      final picked = await FilePicker.pickFiles(
+        dialogTitle: 'Select Medical Report (Any Format)',
+        type: FileType.any,
+      );
+      if (picked.isEmpty) return;
+      final file = picked.first;
+      final bytes = await file.xFile.readAsBytes();
+      await _setAndConvertToPdf(rawBytes: bytes, rawName: file.name);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = 'Could not read selected file: $e');
+    }
+  }
+
+  Future<void> _analyzeAndSave() async {
+    final notes = _notesCtrl.text.trim();
+    if (_fileBytes == null && notes.isEmpty) {
+      setState(
+        () => _error =
+            'Please capture/upload a medical report or type the lab notes.',
+      );
+      return;
+    }
+    setState(() {
+      _analyzing = true;
+      _error = null;
+    });
+
+    await widget.repository.analyzeMedicalReportAndPublishRoutine(
+      reportNotes: notes,
+      fileBytes: _fileBytes,
+      fileName: _fileName,
+    );
+    if (!mounted) return;
+    Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final busy = _analyzing || _converting;
+    return AlertDialog(
+      title: const Text('Upload Medical Report for AI'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'Take a camera photo, pick from Photos, or choose any file format. WeCare converts it to a PDF inside the app and generates elder routines.',
+              style: TextStyle(fontSize: 15),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: busy
+                      ? null
+                      : () => _pickFromCameraOrGallery(ImageSource.camera),
+                  icon: const Icon(Icons.photo_camera_rounded),
+                  label: const Text('Camera'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: busy
+                      ? null
+                      : () => _pickFromCameraOrGallery(ImageSource.gallery),
+                  icon: const Icon(Icons.photo_library_rounded),
+                  label: const Text('Photos'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: busy ? null : _pickAnyFile,
+                  icon: const Icon(Icons.upload_file_rounded),
+                  label: const Text('Any File'),
+                ),
+              ],
+            ),
+            if (_converting) ...[
+              const SizedBox(height: 10),
+              const LinearProgressIndicator(),
+              const SizedBox(height: 4),
+              const Text(
+                'Converting uploaded report to PDF...',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+              ),
+            ] else if (_fileName != null) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: WeCareColors.sageSoftBg,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: WeCareColors.deepSageAccessible),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.picture_as_pdf_rounded,
+                      color: WeCareColors.deepSageAccessible,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _wasConvertedToPdf
+                            ? 'Converted to PDF: $_fileName (${(_fileBytes!.length / 1024).ceil()} KB)'
+                            : 'Ready PDF: $_fileName',
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: WeCareColors.deepSageAccessible,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            TextField(
+              controller: _notesCtrl,
+              maxLines: 3,
+              decoration: const InputDecoration(
+                labelText: 'Report Findings / Doctor Notes',
+                hintText:
+                    'e.g. Fasting blood sugar 155 mg/dL, BP 140/90, mild knee stiffness',
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _error!,
+                style: const TextStyle(
+                  color: WeCareColors.sosCrimsonDark,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: busy ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton.icon(
+          onPressed: busy ? null : _analyzeAndSave,
+          icon: const Icon(Icons.auto_awesome_rounded),
+          label: Text(
+            _analyzing
+                ? 'Analyzing...'
+                : 'Analyze Report & Publish to Elder',
+          ),
         ),
       ],
     );

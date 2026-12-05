@@ -73,14 +73,39 @@ class MedicinesScreen extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(height: 8),
-                            OutlinedButton.icon(
-                              onPressed: repository.medicines.isEmpty
-                                  ? null
-                                  : () => repository.triggerMedicineAlarmNow(
-                                        repository.nextDueMedicine,
-                                      ),
-                              icon: const Icon(Icons.alarm_rounded),
-                              label: const Text('Test Medicine Alarm Ring'),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                OutlinedButton.icon(
+                                  onPressed: repository.medicines.isEmpty
+                                      ? null
+                                      : () => repository.triggerMedicineAlarmNow(
+                                            repository.nextDueMedicine,
+                                          ),
+                                  icon: const Icon(Icons.alarm_rounded),
+                                  label: const Text('Test Medicine Alarm Ring'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: repository.medicines.isEmpty
+                                      ? null
+                                      : () async {
+                                          await repository
+                                              .resetDailyMedicinesNow();
+                                          if (!context.mounted) return;
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(
+                                            const SnackBar(
+                                              content: Text(
+                                                'Daily medicine intake refreshed for today.',
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                  icon: const Icon(Icons.refresh_rounded),
+                                  label: const Text('Refresh Today'),
+                                ),
+                              ],
                             ),
                           ],
                         ),

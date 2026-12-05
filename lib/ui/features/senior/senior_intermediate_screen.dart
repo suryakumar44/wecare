@@ -12,10 +12,14 @@ class SeniorIntermediateScreen extends StatelessWidget {
     super.key,
     required this.repository,
     required this.speechService,
+    this.onAskJoseWeather,
+    this.onReadRoutineWithJose,
   });
 
   final EcosystemRepository repository;
   final VoiceSpeechService speechService;
+  final VoidCallback? onAskJoseWeather;
+  final VoidCallback? onReadRoutineWithJose;
 
   @override
   Widget build(BuildContext context) {
@@ -41,11 +45,7 @@ class SeniorIntermediateScreen extends StatelessWidget {
                   horizontal: 18,
                   vertical: 14,
                 ),
-                decoration: BoxDecoration(
-                  color: WeCareColors.sosCrimsonDark,
-                  borderRadius: BorderRadius.circular(22),
-                  boxShadow: WeCareDecorations.softCardShadow,
-                ),
+                decoration: WeCareDecorations.crimsonSosBanner(radius: 22),
                 child: Row(
                   children: [
                     const Icon(
@@ -113,13 +113,15 @@ class SeniorIntermediateScreen extends StatelessWidget {
                                 ),
                               ),
                               const SizedBox(width: 6),
-                              Text(
-                                'TODAY\'S CARE',
-                                style: TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w800,
-                                  color: WeCareColors.terracottaDark,
-                                  letterSpacing: 0.6,
+                              Flexible(
+                                child: Text(
+                                  'TODAY\'S CARE',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w800,
+                                    color: WeCareColors.terracottaDark,
+                                    letterSpacing: 0.6,
+                                  ),
                                 ),
                               ),
                             ],
@@ -188,16 +190,31 @@ class SeniorIntermediateScreen extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
 
-          // 4 Oversized Pillar Cards with Calm Craft Medallions
+          WeatherSummaryCard(
+            repository: repository,
+            onAskJoseWeather: onAskJoseWeather,
+          ),
+          if (repository.elderCareRoutine != null) ...[
+            const SizedBox(height: 14),
+            ElderRoutineCard(
+              repository: repository,
+              speechService: speechService,
+              onReadWithJose: onReadRoutineWithJose,
+            ),
+          ],
+          const SizedBox(height: 14),
+
+          // 4 Oversized Pillar Cards with Warm Clarity Domain Gradients
           _PillarCard(
             title: l10n.tileMedicines,
             subtitle:
                 '${l10n.tileMedicinesSub} (${repository.takenMedicinesCount}/${repository.medicines.length} taken)',
             icon: Icons.medication_rounded,
             accentColor: WeCareColors.deepSageAccessible,
-            softBg: WeCareColors.sageSoftBg,
+            softBg: WeCareColors.sageFixedMint,
+            decoration: WeCareDecorations.emeraldCard(),
             onTap: () => repository.setSeniorSubRoute(SeniorSubRoute.medicines),
           ),
           const SizedBox(height: 12),
@@ -207,7 +224,8 @@ class SeniorIntermediateScreen extends StatelessWidget {
                 'Zero-app Neighbour Call/WhatsApp • Fixed-Rate Plumber ₹150 • Child Pays',
             icon: Icons.handyman_rounded,
             accentColor: WeCareColors.terracottaDark,
-            softBg: WeCareColors.terracottaSoftBg,
+            softBg: WeCareColors.coralPillBg,
+            decoration: WeCareDecorations.coralCard(),
             onTap: () => repository.setSeniorSubRoute(SeniorSubRoute.services),
           ),
           const SizedBox(height: 12),
@@ -241,6 +259,7 @@ class _PillarCard extends StatelessWidget {
     required this.icon,
     required this.accentColor,
     required this.softBg,
+    this.decoration,
     this.onTap,
     this.comingSoon = false,
   });
@@ -250,6 +269,7 @@ class _PillarCard extends StatelessWidget {
   final IconData icon;
   final Color accentColor;
   final Color softBg;
+  final BoxDecoration? decoration;
   final VoidCallback? onTap;
   final bool comingSoon;
 
@@ -261,11 +281,12 @@ class _PillarCard extends StatelessWidget {
     final cardContent = Container(
       constraints: const BoxConstraints(minHeight: 92),
       padding: const EdgeInsets.all(18),
-      decoration: WeCareDecorations.calmCard(
-        color: comingSoon ? WeCareColors.surfaceSubtle : WeCareColors.cardWhite,
-        borderColor:
-            comingSoon ? WeCareColors.strongBorder : WeCareColors.warmBorder,
-      ),
+      decoration: comingSoon
+          ? WeCareDecorations.calmCard(
+              color: WeCareColors.surfaceSubtle,
+              borderColor: WeCareColors.strongBorder,
+            )
+          : (decoration ?? WeCareDecorations.calmCard()),
       child: Row(
         children: [
           CalmIconMedallion(

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:wecare/data/repositories/ecosystem_repository.dart';
+import 'package:wecare/data/services/medical_report_ai_service.dart';
 import 'package:wecare/data/services/voice_speech_service.dart';
 import 'package:wecare/domain/models/wecare_models.dart';
 import 'package:wecare/l10n/app_localizations.dart';
@@ -40,12 +41,17 @@ class ReadAloudButton extends StatelessWidget {
             padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 16),
             backgroundColor: speaking
                 ? WeCareColors.calmIndigo
-                : WeCareColors.indigoSoftBg,
+                : WeCareColors.cobaltPillBg,
             foregroundColor:
                 speaking ? Colors.white : WeCareColors.calmIndigo,
-            side: const BorderSide(color: WeCareColors.calmIndigo, width: 1.5),
+            side: BorderSide(
+              color: speaking
+                  ? WeCareColors.calmIndigo
+                  : WeCareColors.cobaltBorderTint,
+              width: 1.5,
+            ),
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(18),
             ),
           ),
           icon: Icon(
@@ -92,8 +98,8 @@ class MedicineProgressRing extends StatelessWidget {
               height: diameter,
               child: CircularProgressIndicator(
                 value: progress,
-                strokeWidth: 8,
-                backgroundColor: WeCareColors.warmBorder,
+                strokeWidth: 9,
+                backgroundColor: WeCareColors.sageFixedMint,
                 valueColor: const AlwaysStoppedAnimation<Color>(
                   WeCareColors.deepSageAccessible,
                 ),
@@ -457,7 +463,7 @@ Future<void> showSafeModePickerSheet({
               const SizedBox(height: 16),
               _ModeChoiceCard(
                 title: '${l10n.viewSimple} Mode (Voice-First)',
-                subtitle: '1 zero-scroll screen with 4 giant buttons + Jose.',
+                subtitle: '1 zero-scroll screen with 4 giant buttons + Tom.',
                 selected: repository.seniorViewMode == SeniorViewMode.simple,
                 enabled: !repository.isModeLocked,
                 onTap: () async {
@@ -628,31 +634,477 @@ class JoseCircularTriggerButton extends StatelessWidget {
     return Semantics(
       button: true,
       excludeSemantics: true,
-      label: 'Talk to Jose, open voice assistant and chat',
+      label: 'Talk to Tom, open voice assistant and chat',
       child: Tooltip(
-        message: 'Talk to Jose',
-        child: Material(
-          color: WeCareColors.deepSageAccessible,
-          shape: const CircleBorder(
-            side: BorderSide(color: WeCareColors.cardWhite, width: 3),
+        message: 'Talk to Tom',
+        child: Container(
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                WeCareColors.deepSage,
+                WeCareColors.deepSageAccessible,
+              ],
+            ),
+            border: Border.all(color: WeCareColors.cardWhite, width: 3.5),
+            boxShadow: [
+              BoxShadow(
+                color: WeCareColors.deepSageAccessible.withValues(alpha: 0.34),
+                blurRadius: 18,
+                offset: const Offset(0, 6),
+              ),
+            ],
           ),
-          elevation: 6,
-          shadowColor: WeCareColors.charcoalInk.withValues(alpha: 0.25),
-          child: InkWell(
-            onTap: onPressed,
-            customBorder: const CircleBorder(),
-            focusColor: Colors.white.withValues(alpha: 0.24),
-            child: const SizedBox(
-              width: 68,
-              height: 68,
-              child: Icon(
-                Icons.mic_rounded,
-                color: Colors.white,
-                size: 34,
+          child: Material(
+            color: Colors.transparent,
+            shape: const CircleBorder(),
+            child: InkWell(
+              onTap: onPressed,
+              customBorder: const CircleBorder(),
+              focusColor: Colors.white.withValues(alpha: 0.24),
+              child: const SizedBox(
+                width: 68,
+                height: 68,
+                child: Icon(
+                  Icons.mic_rounded,
+                  color: Colors.white,
+                  size: 34,
+                ),
               ),
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Elderly-friendly live weather card using detected device location.
+class WeatherSummaryCard extends StatelessWidget {
+  const WeatherSummaryCard({
+    super.key,
+    required this.repository,
+    this.onAskJoseWeather,
+  });
+
+  final EcosystemRepository repository;
+  final VoidCallback? onAskJoseWeather;
+
+  IconData _weatherIcon(WeatherReport report) {
+    final code = report.weatherCode;
+    if (code >= 95) return Icons.thunderstorm_rounded;
+    if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) {
+      return Icons.water_drop_rounded;
+    }
+    if (code == 45 || code == 48) return Icons.foggy;
+    if (code >= 2 && code <= 3) return Icons.cloud_rounded;
+    return report.isDay ? Icons.wb_sunny_rounded : Icons.nights_stay_rounded;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final report = repository.currentWeather;
+    final loading = repository.isLoadingWeather;
+    final isRainyOrStorm =
+        report != null &&
+        (report.weatherCode >= 51 || (report.rainChancePercent ?? 0) >= 50);
+
+    final decoration =
+        (report == null || isRainyOrStorm)
+            ? WeCareDecorations.cobaltCard()
+            : WeCareDecorations.goldenCard();
+    final accentColor =
+        (report == null || isRainyOrStorm)
+            ? WeCareColors.calmIndigo
+            : WeCareColors.amberBorder;
+    final badgeBg =
+        (report == null || isRainyOrStorm)
+            ? WeCareColors.cobaltPillBg
+            : const Color(0xFFFFE0A3);
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: decoration,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: badgeBg,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  report == null
+                      ? Icons.my_location_rounded
+                      : _weatherIcon(report),
+                  color: accentColor,
+                  size: 26,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      report == null
+                          ? 'Local Weather'
+                          : '${report.temperatureRounded} • ${report.conditionLabel}',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      loading
+                          ? 'Detecting your location & weather...'
+                          : report == null
+                              ? (repository.weatherNote ??
+                                  'Tap Detect Weather for local temperature & clothing tips.')
+                              : '${report.locationLabel}${report.isDeviceGpsLocation ? ' (GPS)' : ''}',
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: WeCareColors.inkMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (report != null) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                _WeatherMetaChip(
+                  label: 'Feels ${report.feelsLikeC.round()}°C',
+                ),
+                _WeatherMetaChip(
+                  label: 'Humidity ${report.humidityPercent}%',
+                ),
+                if (report.rainChancePercent != null)
+                  _WeatherMetaChip(
+                    label: 'Rain ${report.rainChancePercent}%',
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              report.seniorAdvice,
+              style: const TextStyle(
+                fontSize: 16,
+                height: 1.35,
+                fontWeight: FontWeight.w600,
+                color: WeCareColors.charcoalInk,
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 56),
+                child: OutlinedButton.icon(
+                  onPressed: loading
+                      ? null
+                      : () => repository.refreshWeather(
+                            requestPermission: true,
+                          ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: accentColor,
+                    side: BorderSide(color: accentColor, width: 1.5),
+                    backgroundColor: WeCareColors.cardWhite,
+                  ),
+                  icon: loading
+                      ? SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: accentColor,
+                          ),
+                        )
+                      : const Icon(Icons.my_location_rounded, size: 22),
+                  label: Text(
+                    report == null ? 'Detect Weather' : 'Refresh Weather',
+                  ),
+                ),
+              ),
+              if (onAskJoseWeather != null)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 56),
+                  child: ElevatedButton.icon(
+                    onPressed: onAskJoseWeather,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: accentColor,
+                      foregroundColor: Colors.white,
+                    ),
+                    icon: const Icon(Icons.mic_rounded, size: 22),
+                    label: const Text('Ask Tom'),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _WeatherMetaChip extends StatelessWidget {
+  const _WeatherMetaChip({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: WeCareColors.cardWhite,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: WeCareColors.warmBorder, width: 1.2),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w700,
+          color: WeCareColors.charcoalInk,
+        ),
+      ),
+    );
+  }
+}
+
+/// Displays AI-generated daily workout, diet, hydration, and habit guidance
+/// synced from the Family Member's uploaded medical report.
+class ElderRoutineCard extends StatelessWidget {
+  const ElderRoutineCard({
+    super.key,
+    required this.repository,
+    required this.speechService,
+    this.onReadWithJose,
+  });
+
+  final EcosystemRepository repository;
+  final VoiceSpeechService speechService;
+  final VoidCallback? onReadWithJose;
+
+  @override
+  Widget build(BuildContext context) {
+    final routine = repository.elderCareRoutine;
+    if (routine == null) {
+      return const SizedBox.shrink();
+    }
+
+    // Read ONLY the recommendations in the selected language (no PDF filename/title).
+    final recommendationsSpeech =
+        MedicalReportAiService.buildRecommendationsOnlySpeech(
+      routine,
+      localeCode: repository.localeCode,
+    );
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: WeCareDecorations.emeraldCard(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: const BoxDecoration(
+                  color: WeCareColors.sageFixedMint,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.health_and_safety_rounded,
+                  color: WeCareColors.deepSageAccessible,
+                  size: 26,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Daily Health Routine (From Family)',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${routine.generatedByAi ? "AI Plan" : "Care Plan"} • ${routine.reportTitle}',
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: WeCareColors.deepSageAccessible,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (routine.clinicalSummary.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              routine.clinicalSummary,
+              style: const TextStyle(
+                fontSize: 16,
+                height: 1.35,
+                fontWeight: FontWeight.w600,
+                color: WeCareColors.charcoalInk,
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
+          _RoutineSectionBlock(
+            icon: Icons.directions_walk_rounded,
+            title: 'Gentle Workout & Movement',
+            items: routine.workouts,
+            accentColor: WeCareColors.deepSageAccessible,
+          ),
+          const SizedBox(height: 10),
+          _RoutineSectionBlock(
+            icon: Icons.restaurant_rounded,
+            title: 'Food & Nutrition',
+            items: routine.foodGuidance,
+            accentColor: WeCareColors.terracottaDark,
+          ),
+          const SizedBox(height: 10),
+          _RoutineSectionBlock(
+            icon: Icons.water_drop_rounded,
+            title: 'Water & Hydration',
+            items: [routine.hydrationGoal],
+            accentColor: WeCareColors.calmIndigo,
+          ),
+          if (routine.dailyHabits.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            _RoutineSectionBlock(
+              icon: Icons.schedule_rounded,
+              title: 'Daily Habits',
+              items: routine.dailyHabits,
+              accentColor: WeCareColors.amberBorder,
+            ),
+          ],
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: WeCareColors.amberSoftBg,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: WeCareColors.amberBorderTint),
+            ),
+            child: Text(
+              routine.cautionNote,
+              style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: WeCareColors.charcoalInk,
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              ReadAloudButton(
+                textToRead: recommendationsSpeech,
+                speechService: speechService,
+                localeCode: repository.localeCode,
+              ),
+              if (onReadWithJose != null)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 56),
+                  child: ElevatedButton.icon(
+                    onPressed: onReadWithJose,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: WeCareColors.deepSageAccessible,
+                      foregroundColor: Colors.white,
+                    ),
+                    icon: const Icon(Icons.record_voice_over_rounded, size: 22),
+                    label: const Text('Read with Tom'),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RoutineSectionBlock extends StatelessWidget {
+  const _RoutineSectionBlock({
+    required this.icon,
+    required this.title,
+    required this.items,
+    required this.accentColor,
+  });
+
+  final IconData icon;
+  final String title;
+  final List<String> items;
+  final Color accentColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: WeCareColors.cardWhite,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: WeCareColors.warmBorder, width: 1.25),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 20, color: accentColor),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: accentColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          ...items.map(
+            (line) => Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(
+                '• $line',
+                style: const TextStyle(
+                  fontSize: 15.5,
+                  height: 1.35,
+                  color: WeCareColors.charcoalInk,
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

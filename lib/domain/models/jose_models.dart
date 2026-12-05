@@ -1,4 +1,5 @@
 // Models, constants, and localization strings for the integrated Jose AI Companion.
+import 'package:wecare/data/services/jose_secret_vault.dart';
 
 class JoseVoiceOption {
   const JoseVoiceOption({
@@ -36,7 +37,7 @@ enum JoseLanguage {
 class JoseConstants {
   JoseConstants._();
 
-  static const String appName = 'Jose';
+  static const String appName = 'Tom';
 
   /// Gemini Multimodal Live API WebSocket endpoint (v1beta).
   static const String geminiLiveWsBase =
@@ -48,9 +49,15 @@ class JoseConstants {
   static const String defaultLiveModel = 'models/gemini-3.8-live';
 
   /// Optional Gemini API key injected via `--dart-define=GEMINI_API_KEY=...`
-  /// (can also be entered in Jose Settings on device).
+  /// (falls back at runtime to the obfuscated key in [JoseSecretVault]).
   static const String defaultGeminiApiKey =
       String.fromEnvironment('GEMINI_API_KEY');
+
+  static String get resolvedDefaultGeminiApiKey {
+    final envKey = defaultGeminiApiKey.trim();
+    if (envKey.isNotEmpty) return envKey;
+    return JoseSecretVault.decodeDefaultGeminiKey();
+  }
 
   static const int inputSampleRate = 16000;
   static const int outputSampleRate = 24000;
@@ -82,6 +89,55 @@ class JoseConstants {
       label: 'Fenrir — Deep & Grounded',
       description: 'Steady, confident, unhurried',
     ),
+  ];
+
+  /// Accepted wake-word transcripts across English, Malayalam, Hindi, Tamil,
+  /// and common speech-recognizer phonetic approximations of "Tom".
+  static const List<String> wakeWordPhrases = [
+    'hey tom',
+    'ok tom',
+    'okay tom',
+    'hi tom',
+    'hello tom',
+    'hey tam',
+    'hey tomb',
+    'hey thom',
+    'hey dom',
+    'a tom',
+    'hey thomas',
+    'tom',
+    'thomas',
+    'ടോം',
+    'ഹേയ് ടോം',
+    'ഹലോ ടോം',
+    'टॉम',
+    'हे टॉम',
+    'हेलो टॉम',
+    'டாம்',
+    'ஹே டாம்',
+    'ஹலோ டாம்',
+  ];
+
+  /// Spoken phrases that return an active hands-free session back to standby.
+  static const List<String> goodbyePhrases = [
+    'goodbye tom',
+    'good bye tom',
+    'goodbye',
+    'good bye',
+    'bye tom',
+    'see you later',
+    'stop listening',
+    'go to sleep',
+    'sleep tom',
+    'good night',
+    'goodnight',
+    'अलविदा',
+    'बाय',
+    'ബൈ',
+    'പോയി വരാം',
+    'പോയിട്ട് വരാം',
+    'பை',
+    'சென்று வருகிறேன்',
   ];
 }
 
@@ -209,7 +265,7 @@ class JoseReminderItem {
 /// User preferences for Jose's voice, multilingual behavior, and session continuity.
 class JoseSettings {
   const JoseSettings({
-    this.geminiApiKey = JoseConstants.defaultGeminiApiKey,
+    this.geminiApiKey = '',
     this.language = JoseLanguage.auto,
     this.voiceName = 'Charon',
     this.continuousConversationMode = true,
@@ -288,12 +344,12 @@ class JoseStrings {
 
   static const Map<String, Map<String, String>> _strings = {
     'en': {
-      'title': 'Jose',
+      'title': 'Tom',
       'app_subtitle': 'Your Calm, Multilingual Care Companion',
-      'standby_hint': 'Tap the circle above to talk with Jose',
-      'connecting': 'Connecting to Jose...',
+      'standby_hint': 'Tap the circle above to talk with Tom',
+      'connecting': 'Connecting to Tom...',
       'live_continuous': 'Listening — speak naturally',
-      'jose_speaking': 'Jose is speaking (tap circle to interrupt)',
+      'jose_speaking': 'Tom is speaking (tap circle to interrupt)',
       'api_key_missing': 'Add your Gemini API key in Settings to activate voice.',
       'type_message_hint': 'Type or speak in English, മലയാളം, हिन्दी, தமிழ்...',
       'end_session': 'End Chat',
@@ -306,12 +362,12 @@ class JoseStrings {
       'clear_memory': 'Clear Conversation History',
     },
     'ml': {
-      'title': 'ജോസ്',
+      'title': 'ടോം',
       'app_subtitle': 'നിങ്ങളുടെ വിശ്വസ്ത AI സഹായി',
-      'standby_hint': 'ജോസുമായി സംസാരിക്കാൻ മുകളിലുള്ള വൃത്തത്തിൽ തൊടൂ',
-      'connecting': 'ജോസുമായി ബന്ധിപ്പിക്കുന്നു...',
+      'standby_hint': 'ടോമുമായി സംസാരിക്കാൻ മുകളിലുള്ള വൃത്തത്തിൽ തൊടൂ',
+      'connecting': 'ടോമുമായി ബന്ധിപ്പിക്കുന്നു...',
       'live_continuous': 'ഞാൻ കേൾക്കുന്നു — സ്വാഭാവികമായി സംസാരിക്കൂ',
-      'jose_speaking': 'ജോസ് സംസാരിക്കുന്നു (നിർത്താൻ വൃത്തത്തിൽ തൊടൂ)',
+      'jose_speaking': 'ടോം സംസാരിക്കുന്നു (നിർത്താൻ വൃത്തത്തിൽ തൊടൂ)',
       'api_key_missing': 'വോയ്സ് ആക്ടിവേറ്റ് ചെയ്യാൻ ക്രമീകരണത്തിൽ Gemini API കീ ചേർക്കുക.',
       'type_message_hint': 'English, മലയാളം, हिन्दी, தமிழ் എന്നിവയിൽ എഴുതൂ...',
       'end_session': 'നിർത്തുക',
@@ -324,12 +380,12 @@ class JoseStrings {
       'clear_memory': 'സംഭാഷണ ചരിത്രം മായ്ക്കുക',
     },
     'hi': {
-      'title': 'जोस',
+      'title': 'टॉम',
       'app_subtitle': 'आपका शांत और भरोसेमंद AI साथी',
-      'standby_hint': 'जोस से बात करने के लिए ऊपर गोले पर टैप करें',
-      'connecting': 'जोस से जुड़ रहे हैं...',
+      'standby_hint': 'टॉम से बात करने के लिए ऊपर गोले पर टैप करें',
+      'connecting': 'टॉम से जुड़ रहे हैं...',
       'live_continuous': 'मैं सुन रहा हूँ — आराम से बोलिए',
-      'jose_speaking': 'जोस बोल रहे हैं (रोकने के लिए गोले पर टैप करें)',
+      'jose_speaking': 'टॉम बोल रहे हैं (रोकने के लिए गोले पर टैप करें)',
       'api_key_missing': 'वॉइस चालू करने के लिए सेटिंग्स में Gemini API कुंजी जोड़ें।',
       'type_message_hint': 'English, हिन्दी, മലയാളം, தமிழ் में लिखें...',
       'end_session': 'बात समाप्त करें',
@@ -342,12 +398,12 @@ class JoseStrings {
       'clear_memory': 'बातचीत का इतिहास साफ़ करें',
     },
     'ta': {
-      'title': 'ஜோஸ்',
+      'title': 'டாம்',
       'app_subtitle': 'உங்கள் அமைதியான AI துணைவர்',
-      'standby_hint': 'ஜோஸுடன் பேச மேலே உள்ள வட்டத்தைத் தட்டவும்',
-      'connecting': 'ஜோஸுடன் இணைகிறது...',
+      'standby_hint': 'டாமுடன் பேச மேலே உள்ள வட்டத்தைத் தட்டவும்',
+      'connecting': 'டாமுடன் இணைகிறது...',
       'live_continuous': 'நான் கேட்கிறேன் — இயல்பாகப் பேசுங்கள்',
-      'jose_speaking': 'ஜோஸ் பேசுகிறார் (நிறுத்த வட்டத்தைத் தட்டவும்)',
+      'jose_speaking': 'டாம் பேசுகிறார் (நிறுத்த வட்டத்தைத் தட்டவும்)',
       'api_key_missing': 'குரல் உதவியை இயக்க அமைப்புகளில் Gemini API விசையைச் சேர்க்கவும்.',
       'type_message_hint': 'English, தமிழ், हिन्दी, മലയാളം ஆகியவற்றில் தட்டச்சு செய்யவும்...',
       'end_session': 'முடிக்கவும்',

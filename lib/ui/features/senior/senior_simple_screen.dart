@@ -15,6 +15,9 @@ class SeniorSimpleScreen extends StatelessWidget {
     required this.launchService,
     required this.onOpenJose,
     this.onRunJosePhrase,
+    this.onReadRoutineWithJose,
+    this.handsFreeWakeEnabled = true,
+    this.onToggleHandsFreeWake,
   });
 
   final EcosystemRepository repository;
@@ -22,6 +25,9 @@ class SeniorSimpleScreen extends StatelessWidget {
   final ExternalLaunchService launchService;
   final VoidCallback onOpenJose;
   final ValueChanged<String>? onRunJosePhrase;
+  final VoidCallback? onReadRoutineWithJose;
+  final bool handsFreeWakeEnabled;
+  final VoidCallback? onToggleHandsFreeWake;
 
   @override
   Widget build(BuildContext context) {
@@ -54,7 +60,7 @@ class SeniorSimpleScreen extends StatelessWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Jose highlighted: ${repository.highlightedControlLabel ?? "Button"}',
+                      'Tom highlighted: ${repository.highlightedControlLabel ?? "Button"}',
                       style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
@@ -86,11 +92,7 @@ class SeniorSimpleScreen extends StatelessWidget {
               child: Container(
                 constraints: const BoxConstraints(minHeight: 92),
                 padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  color: WeCareColors.sosCrimsonDark,
-                  borderRadius: BorderRadius.circular(24),
-                  boxShadow: WeCareDecorations.softCardShadow,
-                ),
+                decoration: WeCareDecorations.crimsonSosBanner(),
                 child: Row(
                   children: [
                     Container(
@@ -151,11 +153,7 @@ class SeniorSimpleScreen extends StatelessWidget {
           // 2. TALK TO JOSE (AI COMPANION)
           Container(
             padding: const EdgeInsets.all(18),
-            decoration: WeCareDecorations.calmCard(
-              color: WeCareColors.terracottaSoftBg,
-              borderColor: WeCareColors.warmTerracotta,
-              borderWidth: 1.75,
-            ),
+            decoration: WeCareDecorations.coralCard(),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -163,18 +161,40 @@ class SeniorSimpleScreen extends StatelessWidget {
                   button: true,
                   excludeSemantics: true,
                   label:
-                      'Talk to Jose. Handles medicines, plumber, calls and daily chat by voice.',
+                      'Talk to Tom. Handles medicines, plumber, calls and daily chat by voice.',
                   child: InkWell(
                     onTap: onOpenJose,
                     focusColor: WeCareColors.calmIndigo.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(16),
                     child: Row(
                       children: [
-                        const CalmIconMedallion(
-                          icon: Icons.mic_rounded,
-                          iconColor: Colors.white,
-                          backgroundColor: WeCareColors.terracottaDark,
-                          size: 56,
+                        Container(
+                          width: 56,
+                          height: 56,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: const LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                WeCareColors.warmTerracotta,
+                                WeCareColors.terracottaDark,
+                              ],
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: WeCareColors.terracottaDark
+                                    .withValues(alpha: 0.24),
+                                blurRadius: 10,
+                                offset: const Offset(0, 3),
+                              ),
+                            ],
+                          ),
+                          child: const Icon(
+                            Icons.mic_rounded,
+                            color: Colors.white,
+                            size: 28,
+                          ),
                         ),
                         const SizedBox(width: 14),
                         Expanded(
@@ -182,12 +202,12 @@ class SeniorSimpleScreen extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'Talk to Jose',
+                                'Talk to Tom',
                                 style: Theme.of(context).textTheme.titleLarge,
                               ),
                               const SizedBox(height: 2),
                               const Text(
-                                'Open Jose voice & chat — calls contacts, manages medicines & helps anytime',
+                                'Tap a quick request or open Tom voice & chat anytime',
                                 style: TextStyle(
                                   fontSize: 16,
                                   color: WeCareColors.inkMuted,
@@ -201,27 +221,43 @@ class SeniorSimpleScreen extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 12),
+                _HandsFreeWakeStatusPill(
+                  enabled: handsFreeWakeEnabled,
+                  onTap: onToggleHandsFreeWake,
+                ),
+                const SizedBox(height: 10),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
                   children: [
                     _QuickVoicePill(
                       label: '"Call Surya"',
+                      icon: Icons.call_rounded,
                       onTap: () => onRunJosePhrase != null
                           ? onRunJosePhrase!('Call Surya')
                           : onOpenJose(),
                     ),
                     _QuickVoicePill(
                       label: '"Medicine schedule"',
+                      icon: Icons.medication_rounded,
                       onTap: () => onRunJosePhrase != null
                           ? onRunJosePhrase!('What is my medicine schedule?')
                           : onOpenJose(),
                     ),
                     _QuickVoicePill(
                       label: '"My tap is leaking"',
+                      icon: Icons.build_rounded,
                       onTap: () => onRunJosePhrase != null
                           ? onRunJosePhrase!(
                               'My kitchen tap is leaking, send a plumber')
+                          : onOpenJose(),
+                    ),
+                    _QuickVoicePill(
+                      label: '"How is the weather?"',
+                      icon: Icons.wb_sunny_rounded,
+                      onTap: () => onRunJosePhrase != null
+                          ? onRunJosePhrase!(
+                              'How is the weather right now? Should I take any precautions?')
                           : onOpenJose(),
                     ),
                   ],
@@ -231,13 +267,10 @@ class SeniorSimpleScreen extends StatelessWidget {
           ),
           const SizedBox(height: 14),
 
-          // 3. I TOOK MY MEDICINE + CALL DAUGHTER MEERA
+          // 3. TODAY'S MEDICINE + CALL FAMILY SURYA
           Container(
             padding: const EdgeInsets.all(18),
-            decoration: WeCareDecorations.calmCard(
-              borderColor: WeCareColors.deepSageAccessible,
-              borderWidth: 1.75,
-            ),
+            decoration: WeCareDecorations.emeraldCard(),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -252,6 +285,16 @@ class SeniorSimpleScreen extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          const Text(
+                            'TODAY\'S MEDICINE',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.6,
+                              color: WeCareColors.deepSageAccessible,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
                           Text(
                             allMedsDone
                                 ? l10n.medsDueCount(0)
@@ -282,10 +325,10 @@ class SeniorSimpleScreen extends StatelessWidget {
                     onPressed:
                         allMedsDone ? null : repository.markNextMedicineTaken,
                     style: ElevatedButton.styleFrom(
-                      minimumSize: const Size(double.infinity, 68),
+                      minimumSize: const Size(double.infinity, 64),
                       backgroundColor: WeCareColors.deepSageAccessible,
                       foregroundColor: Colors.white,
-                      disabledBackgroundColor: WeCareColors.sageSoftBg,
+                      disabledBackgroundColor: WeCareColors.sageFixedMint,
                       disabledForegroundColor: WeCareColors.deepSageAccessible,
                     ),
                     icon: const Icon(Icons.medication_rounded, size: 28),
@@ -307,10 +350,11 @@ class SeniorSimpleScreen extends StatelessWidget {
                       repository.medicalCard.emergencyContactPhone,
                     ),
                     style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(double.infinity, 62),
+                      minimumSize: const Size(double.infinity, 60),
+                      backgroundColor: WeCareColors.cobaltPillBg,
                       side: const BorderSide(
-                        color: WeCareColors.calmIndigo,
-                        width: 1.75,
+                        color: WeCareColors.cobaltBorderTint,
+                        width: 1.5,
                       ),
                       foregroundColor: WeCareColors.calmIndigo,
                     ),
@@ -327,15 +371,46 @@ class SeniorSimpleScreen extends StatelessWidget {
           ),
           const SizedBox(height: 14),
 
-          // 4. I'M DOING GOOD TODAY
+          // 4. DAILY CHECK-IN ("I'M DOING GOOD TODAY")
           Container(
             padding: const EdgeInsets.all(18),
             decoration: repository.checkedInToday
-                ? WeCareDecorations.calmCard(color: WeCareColors.sageSoftBg)
-                : WeCareDecorations.sunriseHero(),
+                ? WeCareDecorations.emeraldCard()
+                : WeCareDecorations.goldenCard(),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: repository.checkedInToday
+                            ? WeCareColors.sageFixedMint
+                            : const Color(0xFFFFE0A3),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        repository.checkedInToday
+                            ? Icons.check_circle_rounded
+                            : Icons.wb_sunny_rounded,
+                        color: repository.checkedInToday
+                            ? WeCareColors.deepSageAccessible
+                            : WeCareColors.amberBorder,
+                        size: 22,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Daily Check-In',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
                 HighlightedControlWrapper(
                   controlId: 'check_in_button',
                   activeHighlightId: repository.highlightedControlId,
@@ -343,7 +418,7 @@ class SeniorSimpleScreen extends StatelessWidget {
                   child: ElevatedButton.icon(
                     onPressed: repository.logWellnessGood,
                     style: ElevatedButton.styleFrom(
-                      minimumSize: const Size(double.infinity, 66),
+                      minimumSize: const Size(double.infinity, 62),
                       backgroundColor: repository.checkedInToday
                           ? WeCareColors.deepSageAccessible
                           : WeCareColors.cardWhite,
@@ -358,8 +433,8 @@ class SeniorSimpleScreen extends StatelessWidget {
                     icon: Icon(
                       repository.checkedInToday
                           ? Icons.check_circle_rounded
-                          : Icons.wb_sunny_rounded,
-                      size: 28,
+                          : Icons.thumb_up_alt_rounded,
+                      size: 26,
                     ),
                     label: Text(
                       repository.checkedInToday
@@ -370,6 +445,11 @@ class SeniorSimpleScreen extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 12),
+                _HandsFreeWakeStatusPill(
+                  enabled: handsFreeWakeEnabled,
+                  onTap: onToggleHandsFreeWake,
+                ),
+                const SizedBox(height: 10),
                 Wrap(
                   spacing: 10,
                   runSpacing: 10,
@@ -395,6 +475,14 @@ class SeniorSimpleScreen extends StatelessWidget {
                         constraints: const BoxConstraints(minHeight: 56),
                         child: FilterChip(
                           selected: repository.extraLargeText,
+                          selectedColor: WeCareColors.amberSoftBg,
+                          backgroundColor: WeCareColors.cardWhite,
+                          side: BorderSide(
+                            color: repository.extraLargeText
+                                ? WeCareColors.amberBorder
+                                : WeCareColors.strongBorder,
+                            width: 1.5,
+                          ),
                           materialTapTargetSize: MaterialTapTargetSize.padded,
                           onSelected: repository.setExtraLargeText,
                           label: const Text('Extra-Large Text'),
@@ -406,6 +494,24 @@ class SeniorSimpleScreen extends StatelessWidget {
               ],
             ),
           ),
+          const SizedBox(height: 14),
+
+          // 5. LOCAL WEATHER CARD (Device GPS + Open-Meteo + Jose Assessment)
+          WeatherSummaryCard(
+            repository: repository,
+            onAskJoseWeather: () => onRunJosePhrase != null
+                ? onRunJosePhrase!(
+                    'How is the weather right now? Should I take any precautions?')
+                : onOpenJose(),
+          ),
+          if (repository.elderCareRoutine != null) ...[
+            const SizedBox(height: 14),
+            ElderRoutineCard(
+              repository: repository,
+              speechService: speechService,
+              onReadWithJose: onReadRoutineWithJose ?? onOpenJose,
+            ),
+          ],
         ],
       ),
     );
@@ -415,10 +521,12 @@ class SeniorSimpleScreen extends StatelessWidget {
 class _QuickVoicePill extends StatelessWidget {
   const _QuickVoicePill({
     required this.label,
+    required this.icon,
     required this.onTap,
   });
 
   final String label;
+  final IconData icon;
   final VoidCallback onTap;
 
   @override
@@ -426,21 +534,97 @@ class _QuickVoicePill extends StatelessWidget {
     return Semantics(
       button: true,
       excludeSemantics: true,
-      label: 'Open Jose to say $label',
+      label: 'Open Tom to say $label',
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 56),
+        constraints: const BoxConstraints(minHeight: 52),
         child: ActionChip(
           onPressed: onTap,
           materialTapTargetSize: MaterialTapTargetSize.padded,
-          backgroundColor: WeCareColors.cardWhite,
-          side: const BorderSide(color: WeCareColors.terracottaDark, width: 1.5),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          backgroundColor: WeCareColors.coralPillBg,
+          side: const BorderSide(
+            color: WeCareColors.coralBorderTint,
+            width: 1.25,
+          ),
+          avatar: Icon(icon, size: 18, color: WeCareColors.terracottaDark),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
           label: Text(
             label,
             style: const TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.w700,
-              color: WeCareColors.charcoalInk,
+              color: Color(0xFF3A0B00),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HandsFreeWakeStatusPill extends StatelessWidget {
+  const _HandsFreeWakeStatusPill({required this.enabled, this.onTap});
+
+  final bool enabled;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final bgColor = enabled ? const Color(0xFFEAF6EE) : const Color(0xFFFFF4E0);
+    final borderColor =
+        enabled ? const Color(0xFF6DA883) : const Color(0xFFD6A85A);
+    final fgColor = enabled ? const Color(0xFF0E3320) : const Color(0xFF3A2400);
+    final label = enabled
+        ? 'Hands-Free: Say "Hey Tom"'
+        : 'Hands-Free Paused — Tap to Resume';
+    final semanticsLabel = enabled
+        ? 'Hands-free wake word active. Say Hey Tom anytime, or tap to pause.'
+        : 'Hands-free wake word paused. Tap to resume listening for Hey Tom.';
+
+    return Semantics(
+      button: true,
+      toggled: enabled,
+      excludeSemantics: true,
+      label: semanticsLabel,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
+        child: Material(
+          color: bgColor,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: borderColor, width: 1.25),
+          ),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(14),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Row(
+                children: [
+                  Icon(
+                    enabled
+                        ? Icons.hearing_rounded
+                        : Icons.hearing_disabled_rounded,
+                    color: fgColor,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: fgColor,
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    enabled ? Icons.pause_circle_outline : Icons.play_circle_outline,
+                    color: fgColor,
+                    size: 20,
+                  ),
+                ],
+              ),
             ),
           ),
         ),

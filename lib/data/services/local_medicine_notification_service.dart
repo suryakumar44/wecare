@@ -327,9 +327,9 @@ class LocalMedicineNotificationService {
       const details = NotificationDetails(
         android: AndroidNotificationDetails(
           'wecare_jose_reminders_v1',
-          'Jose Reminders & Alarms',
+          'Tom Reminders & Alarms',
           channelDescription:
-              'Personal reminders and alarms scheduled with Jose',
+              'Personal reminders and alarms scheduled with Tom',
           importance: Importance.high,
           priority: Priority.high,
         ),

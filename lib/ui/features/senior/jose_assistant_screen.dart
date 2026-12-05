@@ -130,7 +130,7 @@ class _JoseAssistantScreenState extends State<JoseAssistantScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 const Text(
-                  'How helpful was Jose today?',
+                  'How helpful was Tom today?',
                   style: TextStyle(
                     fontSize: 20,
                     fontWeight: FontWeight.w800,
@@ -139,7 +139,7 @@ class _JoseAssistantScreenState extends State<JoseAssistantScreen> {
                 ),
                 const SizedBox(height: 8),
                 const Text(
-                  'Your feedback helps tune Jose\'s warmth and pacing.',
+                  'Your feedback helps tune Tom\'s warmth and pacing.',
                   style: TextStyle(
                     fontSize: 16,
                     color: WeCareColors.inkMuted,
@@ -332,31 +332,86 @@ class _JoseAssistantScreenState extends State<JoseAssistantScreen> {
                   _JoseQuickChip(
                     label: strings.t('quick_meds'),
                     icon: Icons.medication_outlined,
+                    iconColor: WeCareColors.deepSageAccessible,
                     onTap: () => c.sendTextMessage(strings.t('quick_meds')),
                   ),
                   _JoseQuickChip(
                     label: strings.t('quick_call'),
                     icon: Icons.call_outlined,
+                    iconColor: WeCareColors.calmIndigo,
                     onTap: () => c.sendTextMessage(strings.t('quick_call')),
                   ),
                   _JoseQuickChip(
                     label: strings.t('quick_plumber'),
                     icon: Icons.handyman_outlined,
+                    iconColor: WeCareColors.terracottaDark,
                     onTap: () => c.sendTextMessage(strings.t('quick_plumber')),
                   ),
                   _JoseQuickChip(
                     label: strings.t('quick_brief'),
                     icon: Icons.today_outlined,
+                    iconColor: WeCareColors.amberBorder,
                     onTap: () => c.sendTextMessage(strings.t('quick_brief')),
+                  ),
+                  _JoseQuickChip(
+                    label: 'Check Weather',
+                    icon: Icons.wb_sunny_outlined,
+                    iconColor: WeCareColors.amberBorder,
+                    onTap: () => c.sendTextMessage(
+                      'How is the weather right now? Should I take any precautions?',
+                    ),
                   ),
                   _JoseQuickChip(
                     label: strings.t('quick_chat'),
                     icon: Icons.forum_outlined,
+                    iconColor: WeCareColors.deepSageAccessible,
                     onTap: () => c.sendTextMessage(strings.t('quick_chat')),
                   ),
                 ],
               ),
             );
+
+            final listOrEmpty = c.messages.isEmpty &&
+                    c.liveInputCaption.isEmpty &&
+                    c.liveOutputCaption.isEmpty
+                ? _EmptyChatPrompt(
+                    seniorName: c.repository.medicalCard.seniorName,
+                  )
+                : ListView(
+                    controller: _scrollController,
+                    shrinkWrap: isCompact,
+                    physics: isCompact
+                        ? const NeverScrollableScrollPhysics()
+                        : null,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    children: [
+                      for (final msg in c.messages)
+                        _CalmTranscriptBubble(message: msg),
+                      if (c.liveInputCaption.isNotEmpty)
+                        _CalmTranscriptBubble(
+                          message: JoseConversationMessage(
+                            id: 'draft_in',
+                            sender: JoseMessageSender.user,
+                            text: '${c.liveInputCaption} ...',
+                            timestamp: DateTime.now(),
+                            isPartial: true,
+                          ),
+                        ),
+                      if (c.liveOutputCaption.isNotEmpty)
+                        _CalmTranscriptBubble(
+                          message: JoseConversationMessage(
+                            id: 'draft_out',
+                            sender: JoseMessageSender.jose,
+                            text: '${c.liveOutputCaption} ...',
+                            timestamp: DateTime.now(),
+                            isPartial: true,
+                          ),
+                        ),
+                    ],
+                  );
 
             final chatHistoryBox = Container(
               margin: const EdgeInsets.symmetric(horizontal: 14),
@@ -368,47 +423,40 @@ class _JoseAssistantScreenState extends State<JoseAssistantScreen> {
                   width: 1.5,
                 ),
               ),
-              child: c.messages.isEmpty &&
-                      c.liveInputCaption.isEmpty &&
-                      c.liveOutputCaption.isEmpty
-                  ? _EmptyChatPrompt(
-                      seniorName: c.repository.medicalCard.seniorName,
-                    )
-                  : ListView(
-                      controller: _scrollController,
-                      shrinkWrap: isCompact,
-                      physics: isCompact
-                          ? const NeverScrollableScrollPhysics()
-                          : null,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 12,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(12, 8, 12, 2),
+                    child: Text(
+                      'Chat history auto-deletes after 24 hours',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: WeCareColors.inkMuted,
                       ),
-                      children: [
-                        for (final msg in c.messages)
-                          _CalmTranscriptBubble(message: msg),
-                        if (c.liveInputCaption.isNotEmpty)
-                          _CalmTranscriptBubble(
-                            message: JoseConversationMessage(
-                              id: 'draft_in',
-                              sender: JoseMessageSender.user,
-                              text: '${c.liveInputCaption} ...',
-                              timestamp: DateTime.now(),
-                              isPartial: true,
-                            ),
-                          ),
-                        if (c.liveOutputCaption.isNotEmpty)
-                          _CalmTranscriptBubble(
-                            message: JoseConversationMessage(
-                              id: 'draft_out',
-                              sender: JoseMessageSender.jose,
-                              text: '${c.liveOutputCaption} ...',
-                              timestamp: DateTime.now(),
-                              isPartial: true,
-                            ),
-                          ),
-                      ],
                     ),
+                  ),
+                  if (c.handsFreeWakeEnabled)
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(12, 0, 12, 2),
+                      child: Text(
+                        'Hands-free: Say "Hey Tom" anytime • Say "Goodbye" for standby',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: WeCareColors.deepSageAccessible,
+                        ),
+                      ),
+                    ),
+                  if (isCompact)
+                    listOrEmpty
+                  else
+                    Expanded(child: listOrEmpty),
+                ],
+              ),
             );
 
             return Column(
@@ -469,16 +517,12 @@ class _JoseAssistantScreenState extends State<JoseAssistantScreen> {
                             Flexible(
                               child: Container(
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 3,
+                                  horizontal: 10,
+                                  vertical: 4,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: WeCareColors.sageSoftBg,
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(
-                                    color: WeCareColors.deepSageAccessible,
-                                    width: 1.2,
-                                  ),
+                                  color: WeCareColors.sageFixedMint,
+                                  borderRadius: BorderRadius.circular(12),
                                 ),
                                 child: Text(
                                   c.settings.language == JoseLanguage.auto
@@ -487,8 +531,8 @@ class _JoseAssistantScreenState extends State<JoseAssistantScreen> {
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
                                     fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: WeCareColors.deepSageAccessible,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF002117),
                                   ),
                                 ),
                               ),
@@ -524,7 +568,7 @@ class _JoseAssistantScreenState extends State<JoseAssistantScreen> {
                           minWidth: 48,
                           minHeight: 48,
                         ),
-                        tooltip: 'Jose Settings & Notes',
+                        tooltip: 'Tom Settings & Notes',
                         icon: const Icon(
                           Icons.tune_rounded,
                           color: WeCareColors.charcoalInk,
@@ -602,7 +646,7 @@ class _JoseAssistantScreenState extends State<JoseAssistantScreen> {
                       Semantics(
                         button: true,
                         excludeSemantics: true,
-                        label: 'Send message to Jose',
+                        label: 'Send message to Tom',
                         child: SizedBox(
                           width: 52,
                           height: 52,
@@ -679,10 +723,31 @@ class _CalmJoseOrbState extends State<_CalmJoseOrb>
     super.dispose();
   }
 
+  List<Color> _orbGradientColors() {
+    return switch (widget.phase) {
+      JoseAssistantPhase.standby => const [
+          WeCareColors.deepSage,
+          WeCareColors.terracottaDark,
+        ],
+      JoseAssistantPhase.connecting => const [
+          WeCareColors.warmTerracotta,
+          WeCareColors.amberBorder,
+        ],
+      JoseAssistantPhase.listeningContinuous => const [
+          WeCareColors.deepSage,
+          WeCareColors.deepSageAccessible,
+        ],
+      JoseAssistantPhase.joseSpeaking => const [
+          WeCareColors.calmIndigo,
+          WeCareColors.deepSage,
+        ],
+    };
+  }
+
   Color _primaryColor() {
     return switch (widget.phase) {
-      JoseAssistantPhase.standby => WeCareColors.deepSageAccessible,
-      JoseAssistantPhase.connecting => WeCareColors.terracottaDark,
+      JoseAssistantPhase.standby => WeCareColors.deepSage,
+      JoseAssistantPhase.connecting => WeCareColors.warmTerracotta,
       JoseAssistantPhase.listeningContinuous => WeCareColors.deepSageAccessible,
       JoseAssistantPhase.joseSpeaking => WeCareColors.calmIndigo,
     };
@@ -699,12 +764,12 @@ class _CalmJoseOrbState extends State<_CalmJoseOrb>
 
   String _semanticLabel() {
     return switch (widget.phase) {
-      JoseAssistantPhase.standby => 'Tap to start talking with Jose',
-      JoseAssistantPhase.connecting => 'Connecting to Jose',
+      JoseAssistantPhase.standby => 'Tap to start talking with Tom',
+      JoseAssistantPhase.connecting => 'Connecting to Tom',
       JoseAssistantPhase.listeningContinuous =>
-        'Jose is listening. Tap to stop voice chat',
+        'Tom is listening. Tap to stop voice chat',
       JoseAssistantPhase.joseSpeaking =>
-        'Jose is speaking. Tap to interrupt and talk',
+        'Tom is speaking. Tap to interrupt and talk',
     };
   }
 
@@ -759,12 +824,16 @@ class _CalmJoseOrbState extends State<_CalmJoseOrb>
                     height: 82 * scale,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: color,
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: _orbGradientColors(),
+                      ),
                       boxShadow: [
                         BoxShadow(
-                          color: color.withValues(alpha: 0.28),
-                          blurRadius: 16 * scale,
-                          offset: const Offset(0, 4),
+                          color: color.withValues(alpha: 0.3),
+                          blurRadius: 18 * scale,
+                          offset: const Offset(0, 5),
                         ),
                       ],
                     ),
@@ -788,11 +857,13 @@ class _JoseQuickChip extends StatelessWidget {
   const _JoseQuickChip({
     required this.label,
     required this.icon,
+    required this.iconColor,
     required this.onTap,
   });
 
   final String label;
   final IconData icon;
+  final Color iconColor;
   final VoidCallback onTap;
 
   @override
@@ -802,7 +873,7 @@ class _JoseQuickChip extends StatelessWidget {
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 48),
         child: ActionChip(
-          avatar: Icon(icon, size: 18, color: WeCareColors.deepSageAccessible),
+          avatar: Icon(icon, size: 18, color: iconColor),
           label: Text(
             label,
             style: const TextStyle(
@@ -813,7 +884,7 @@ class _JoseQuickChip extends StatelessWidget {
           ),
           backgroundColor: WeCareColors.cardWhite,
           side: const BorderSide(
-            color: WeCareColors.deepSageAccessible,
+            color: WeCareColors.warmBorder,
             width: 1.5,
           ),
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -848,7 +919,7 @@ class _EmptyChatPrompt extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             Text(
-              'Namaste $seniorName, I\'m Jose',
+              'Namaste $seniorName, I\'m Tom',
               textAlign: TextAlign.center,
               style: const TextStyle(
                 fontSize: 20,
@@ -887,12 +958,8 @@ class _CalmTranscriptBubble extends StatelessWidget {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
             decoration: BoxDecoration(
-              color: WeCareColors.sageSoftBg,
+              color: WeCareColors.sageFixedMint,
               borderRadius: BorderRadius.circular(20),
-              border: Border.all(
-                color: WeCareColors.deepSageAccessible,
-                width: 1.2,
-              ),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -900,7 +967,7 @@ class _CalmTranscriptBubble extends StatelessWidget {
                 const Icon(
                   Icons.check_circle_rounded,
                   size: 16,
-                  color: WeCareColors.deepSageAccessible,
+                  color: Color(0xFF002117),
                 ),
                 const SizedBox(width: 6),
                 Flexible(
@@ -909,7 +976,7 @@ class _CalmTranscriptBubble extends StatelessWidget {
                     style: const TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w700,
-                      color: WeCareColors.deepSageAccessible,
+                      color: Color(0xFF002117),
                     ),
                   ),
                 ),
@@ -931,8 +998,8 @@ class _CalmTranscriptBubble extends StatelessWidget {
         ),
         decoration: BoxDecoration(
           color: isUser
-              ? WeCareColors.indigoSoftBg
-              : WeCareColors.warmIvory,
+              ? WeCareColors.cobaltPillBg
+              : WeCareColors.surfaceSubtle,
           borderRadius: BorderRadius.only(
             topLeft: const Radius.circular(18),
             topRight: const Radius.circular(18),
@@ -941,7 +1008,7 @@ class _CalmTranscriptBubble extends StatelessWidget {
           ),
           border: Border.all(
             color: isUser
-                ? WeCareColors.calmIndigo
+                ? WeCareColors.cobaltBorderTint
                 : WeCareColors.warmBorder,
             width: 1.5,
           ),
@@ -950,7 +1017,7 @@ class _CalmTranscriptBubble extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              isUser ? 'You' : 'Jose',
+              isUser ? 'You' : 'Tom',
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w800,
@@ -992,8 +1059,9 @@ class _JoseSettingsSheetState extends State<_JoseSettingsSheet> {
   @override
   void initState() {
     super.initState();
-    _apiKeyCtrl =
-        TextEditingController(text: widget.controller.effectiveApiKey);
+    _apiKeyCtrl = TextEditingController(
+      text: widget.controller.customOverrideApiKey,
+    );
   }
 
   @override
@@ -1028,7 +1096,7 @@ class _JoseSettingsSheetState extends State<_JoseSettingsSheet> {
                     children: [
                       const Expanded(
                         child: Text(
-                          'Jose Voice & Notes',
+                          'Tom Voice & Notes',
                           style: TextStyle(
                             fontSize: 22,
                             fontWeight: FontWeight.w800,
@@ -1074,7 +1142,7 @@ class _JoseSettingsSheetState extends State<_JoseSettingsSheet> {
                   ),
                   const SizedBox(height: 16),
                   const Text(
-                    'Jose Voice',
+                    'Tom Voice',
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w800,
@@ -1108,11 +1176,19 @@ class _JoseSettingsSheetState extends State<_JoseSettingsSheet> {
                   ),
                   const SizedBox(height: 16),
                   const Text(
-                    'Gemini API Key',
+                    'Gemini API Key (Built-In Protected Key Active)',
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w800,
                       color: WeCareColors.charcoalInk,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Tom uses the protected built-in key automatically. Only enter a key below if you want to override it.',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      color: WeCareColors.inkMuted,
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -1125,7 +1201,7 @@ class _JoseSettingsSheetState extends State<_JoseSettingsSheet> {
                           decoration: InputDecoration(
                             filled: true,
                             fillColor: WeCareColors.cardWhite,
-                            hintText: 'Enter Gemini API key',
+                            hintText: 'Optional custom Gemini API key',
                             suffixIcon: IconButton(
                               onPressed: () =>
                                   setState(() => _obscureKey = !_obscureKey),
@@ -1141,15 +1217,20 @@ class _JoseSettingsSheetState extends State<_JoseSettingsSheet> {
                       const SizedBox(width: 8),
                       ElevatedButton(
                         onPressed: () async {
+                          final entered = _apiKeyCtrl.text.trim();
                           await c.updateSettings(
                             settings.copyWith(
-                              geminiApiKey: _apiKeyCtrl.text.trim(),
+                              geminiApiKey: entered,
                             ),
                           );
                           if (context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Gemini API key updated'),
+                              SnackBar(
+                                content: Text(
+                                  entered.isEmpty
+                                      ? 'Reverted to built-in protected key'
+                                      : 'Custom Gemini API key saved',
+                                ),
                               ),
                             );
                           }

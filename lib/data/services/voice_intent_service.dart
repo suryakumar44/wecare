@@ -179,13 +179,13 @@ class VoiceIntentService {
   List<VoiceChatTurn> get history => List.unmodifiable(_history);
 
   static final RegExp _wakePrefixRegex = RegExp(
-    r'^(?:(?:hey|hi|hello|ok|okay|yo|ഹേ|ഹലോ|नमस्ते|हे|ஹலோ|ஹே)\s+)?(?:jozz|joss|josh|jos|joz|jaws|jauz|joes|george|ജോസ്|ജോസ്സ്|जोस|जॉज़|ஜோஸ்)\b[\s,.:;!?-]*',
+    r'^(?:(?:hey|hi|hello|ok|okay|yo|ഹേ|ഹലോ|नमस्ते|हे|ஹலோ|ஹே)\s+)?(?:tom|thomas|ടോം|ടോമ്|टॉम|டாம்)\b[\s,.:;!?-]*',
     caseSensitive: false,
     unicode: true,
   );
 
   static final RegExp _wakeAnywhereRegex = RegExp(
-    r'(?:hey\s+jozz|hi\s+jozz|ok\s+jozz|okay\s+jozz|hey\s+joss|hey\s+josh|hey\s+jos|hey\s+jaws|\bjozz\b|\bjoss\b|\bjoz\b|ജോസ്|जोस|जॉज़|ஜோஸ்)',
+    r'(?:hey\s+tom|hi\s+tom|ok\s+tom|okay\s+tom|hello\s+tom|hey\s+thomas|\btom\b|ടോം|टॉम|டாம்)',
     caseSensitive: false,
     unicode: true,
   );
@@ -273,10 +273,9 @@ class VoiceIntentService {
     final lower = transcript.toLowerCase().trim();
     return lower == 'bye' ||
         lower == 'goodbye' ||
-        lower.contains('bye jozz') ||
-        lower.contains('bye joss') ||
-        lower.contains('goodbye jozz') ||
-        lower.contains('good night jozz') ||
+        lower.contains('bye tom') ||
+        lower.contains('goodbye tom') ||
+        lower.contains('good night tom') ||
         lower.contains('go to sleep') ||
         lower.contains('stop listening') ||
         lower.contains('sleep mode') ||
@@ -300,10 +299,10 @@ class VoiceIntentService {
     final name = seniorName.trim().isEmpty ? 'friend' : seniorName.trim();
     return tr(
       localeCode,
-      en: "Hi $name! I'm Jozz, right here with you. Ask me to call someone, find any button, check medicines, or just talk!",
-      hi: 'नमस्ते $name! मैं जोस हूँ, आपके साथ। आप किसी को कॉल करने, कोई बटन खोजने, दवाई देखने या बात करने के लिए कह सकते हैं।',
-      ml: 'നമസ്കാരം $name! ഞാൻ ജോസ് ആണ്. ആരെയെങ്കിലും വിളിക്കാനോ, ബട്ടൺ കണ്ടെത്താനോ, മരുന്നുകൾ അറിയാനോ സംസാരിക്കൂ!',
-      ta: 'வணக்கம் $name! நான் ஜோஸ். யாரையாவது அழைக்க, பட்டனைக் கண்டுபிடிக்க, அல்லது மருந்துகளைப் பார்க்கச் சொல்லுங்கள்!',
+      en: "Hi $name! I'm Tom, right here with you. Ask me to call someone, find any button, check medicines, or just talk!",
+      hi: 'नमस्ते $name! मैं टॉम हूँ, आपके साथ। आप किसी को कॉल करने, कोई बटन खोजने, दवाई देखने या बात करने के लिए कह सकते हैं।',
+      ml: 'നമസ്കാരം $name! ഞാൻ ടോം ആണ്. ആരെയെങ്കിലും വിളിക്കാനോ, ബട്ടൺ കണ്ടെത്താനോ, മരുന്നുകൾ അറിയാനോ സംസാരിക്കൂ!',
+      ta: 'வணக்கம் $name! நான் டாம். யாரையாவது அழைக்க, பட்டனைக் கண்டுபிடிக்க, அல்லது மருந்துகளைப் பார்க்கச் சொல்லுங்கள்!',
     );
   }
 
@@ -441,10 +440,10 @@ class VoiceIntentService {
         actionType: VoiceActionType.sleepAssistant,
         spokenReply: tr(
           lang,
-          en: 'Anytime, ${effectiveContext.seniorName}! Just say "Hey Jozz" whenever you need me.',
-          hi: 'कभी भी याद कीजिए, ${effectiveContext.seniorName}! जरूरत हो तो बस "हे जोस" कहिए।',
-          ml: 'എപ്പോൾ വേണമെങ്കിലും വിളിക്കൂ ${effectiveContext.seniorName}! ആവശ്യമുള്ളപ്പോൾ "ഹേ ജോസ്" എന്ന് പറയൂ.',
-          ta: 'எப்போது வேண்டுமானாலும் கூப்பிடுங்கள் ${effectiveContext.seniorName}! தேவைப்பட்டால் "ஹே ஜோஸ்" என்று சொல்லுங்கள்.',
+          en: 'Anytime, ${effectiveContext.seniorName}! Just say "Hey Tom" whenever you need me.',
+          hi: 'कभी भी याद कीजिए, ${effectiveContext.seniorName}! जरूरत हो तो बस "हे टॉम" कहिए।',
+          ml: 'എപ്പോൾ വേണമെങ്കിലും വിളിക്കൂ ${effectiveContext.seniorName}! ആവശ്യമുള്ളപ്പോൾ "ഹേയ് ടോം" എന്ന് പറയൂ.',
+          ta: 'எப்போது வேண்டுமானாலும் கூப்பிடுங்கள் ${effectiveContext.seniorName}! தேவைப்பட்டால் "ஹே டாம்" என்று சொல்லுங்கள்.',
         ),
         requiresConfirmation: false,
         replyLocaleCode: lang,
@@ -847,10 +846,10 @@ class VoiceIntentService {
         actionType: VoiceActionType.sleepAssistant,
         spokenReply: tr(
           lang,
-          en: 'Take care, ${context.seniorName}! Say "Hey Jozz" anytime you want to talk.',
-          hi: 'अपना ध्यान रखिए, ${context.seniorName}! जब भी बात करनी हो "हे जोस" कहिए।',
-          ml: 'ശ്രദ്ധിക്കൂ ${context.seniorName}! എപ്പോൾ വേണമെങ്കിലും "ഹേ ജോസ്" എന്ന് പറയൂ.',
-          ta: 'கவனமாக இருங்கள் ${context.seniorName}! பேச வேண்டும் என்றால் "ஹே ஜோஸ்" என்று சொல்லுங்கள்.',
+          en: 'Take care, ${context.seniorName}! Say "Hey Tom" anytime you want to talk.',
+          hi: 'अपना ध्यान रखिए, ${context.seniorName}! जब भी बात करनी हो "हे टॉम" कहिए।',
+          ml: 'ശ്രദ്ധിക്കൂ ${context.seniorName}! എപ്പോൾ വേണമെങ്കിലും "ഹേയ് ടോം" എന്ന് പറയൂ.',
+          ta: 'கவனமாக இருங்கள் ${context.seniorName}! பேச வேண்டும் என்றால் "ஹே டாம்" என்று சொல்லுங்கள்.',
         ),
         requiresConfirmation: false,
       );
@@ -1583,10 +1582,10 @@ class VoiceIntentService {
         actionType: VoiceActionType.none,
         spokenReply: tr(
           lang,
-          en: 'I am Jozz, your WeCare friend! Ask me to call anyone, find any button on screen, read or mark medicines, book a plumber or auto, check scam messages, or talk with me anytime.',
-          hi: 'मैं जोस हूँ, आपका WeCare साथी! आप मुझसे किसी को भी कॉल करने, कोई बटन खोजने, दवाई देखने, प्लंबर बुलाने या यूँ ही बात करने के लिए कह सकते हैं।',
-          ml: 'ഞാൻ ജോസ് ആണ്, നിങ്ങളുടെ WeCare കൂട്ടുകാരൻ! ആരെയെങ്കിലും വിളിക്കാനോ, ബട്ടൺ കാണിക്കാനോ, മരുന്ന് നോക്കാനോ, തട്ടിപ്പ് സന്ദേശം പരിശോധിക്കാനോ എന്നോട് പറയാം.',
-          ta: 'நான் ஜோஸ், உங்கள் WeCare நண்பன்! யாரையாவது அழைக்க, பட்டனைக் காட்ட, மருந்து பார்க்க, அல்லது உங்களுடன் பேச என்னைப் பயன்படுத்தலாம்.',
+          en: 'I am Tom, your WeCare friend! Ask me to call anyone, find any button on screen, read or mark medicines, book a plumber or auto, check scam messages, or talk with me anytime.',
+          hi: 'मैं टॉम हूँ, आपका WeCare साथी! आप मुझसे किसी को भी कॉल करने, कोई बटन खोजने, दवाई देखने, प्लंबर बुलाने या यूँ ही बात करने के लिए कह सकते हैं।',
+          ml: 'ഞാൻ ടോം ആണ്, നിങ്ങളുടെ WeCare കൂട്ടുകാരൻ! ആരെയെങ്കിലും വിളിക്കാനോ, ബട്ടൺ കാണിക്കാനോ, മരുന്ന് നോക്കാനോ, തട്ടിപ്പ് സന്ദേശം പരിശോധിക്കാനോ എന്നോട് പറയാം.',
+          ta: 'நான் டாம், உங்கள் WeCare நண்பன்! யாரையாவது அழைக்க, பட்டனைக் காட்ட, மருந்து பார்க்க, அல்லது உங்களுடன் பேச என்னைப் பயன்படுத்தலாம்.',
         ),
         requiresConfirmation: false,
         replyLocaleCode: lang,

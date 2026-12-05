@@ -6,6 +6,8 @@ import '../../domain/models/wecare_models.dart';
 import '../repositories/ecosystem_repository.dart';
 import 'external_launch_service.dart';
 import 'jose_gemini_live_service.dart';
+import 'medical_report_ai_service.dart';
+import 'weather_service.dart';
 
 /// Executes Jose's live function calls directly against WeCare's
 /// [EcosystemRepository], [ExternalLaunchService], and reminders/notes store.
@@ -168,7 +170,7 @@ class JoseToolExecutor {
         final childPays = args['childPaysRemotely'] != false;
         final title = rawTitle.isNotEmpty
             ? rawTitle
-            : '${partner.category} (Jose Voice)';
+            : '${partner.category} (Tom Voice)';
         repository.requestService(
           title: title,
           partner: partner,
@@ -279,7 +281,7 @@ class JoseToolExecutor {
           await repository.medicineNotifications.scheduleOneOffReminder(
             reminderId: reminder.id,
             title: reminder.title,
-            body: notes.isEmpty ? 'Scheduled by Jose' : notes,
+            body: notes.isEmpty ? 'Scheduled by Tom' : notes,
             scheduledAt: parsedAt,
           );
         }
@@ -306,6 +308,60 @@ class JoseToolExecutor {
           'title': note.title,
         };
 
+      case 'get_care_routine':
+        final routine = repository.elderCareRoutine;
+        if (routine == null) {
+          return {
+            'status': 'empty',
+            'message':
+                'No custom daily health routine has been uploaded by family yet.',
+          };
+        }
+        return {
+          'status': 'ok',
+          'selectedLanguage': repository.localeCode,
+          'workouts': routine.workouts,
+          'foodGuidance': routine.foodGuidance,
+          'hydrationGoal': routine.hydrationGoal,
+          'dailyHabits': routine.dailyHabits,
+          'cautionNote': routine.cautionNote,
+          'spokenRecommendationsOnly':
+              MedicalReportAiService.buildRecommendationsOnlySpeech(
+            routine,
+            localeCode: repository.localeCode,
+          ),
+        };
+
+      case 'get_current_weather':
+        final shouldRefresh = args['refresh'] == true;
+        final report =
+            (repository.currentWeather == null || shouldRefresh)
+                ? await repository.refreshWeather(requestPermission: true)
+                : repository.currentWeather;
+        if (report == null) {
+          return {
+            'status': 'unavailable',
+            'message':
+                repository.weatherNote ??
+                    'Unable to detect live weather right now. Please check internet connection.',
+          };
+        }
+        return {
+          'status': 'ok',
+          'location': report.locationLabel,
+          'isDeviceGpsLocation': report.isDeviceGpsLocation,
+          'temperatureC': report.temperatureC,
+          'feelsLikeC': report.feelsLikeC,
+          'condition': report.conditionLabel,
+          'humidityPercent': report.humidityPercent,
+          'windSpeedKmh': report.windSpeedKmh,
+          if (report.tempMinC != null) 'tempMinC': report.tempMinC,
+          if (report.tempMaxC != null) 'tempMaxC': report.tempMaxC,
+          if (report.rainChancePercent != null)
+            'rainChancePercent': report.rainChancePercent,
+          'seniorAssessment': WeatherService.formatJoseAssessment(report),
+        };
+
       case 'get_daily_briefing':
         final now = DateTime.now();
         final pendingMeds = repository.medicines
@@ -316,6 +372,7 @@ class JoseToolExecutor {
                   'slotLabel': m.slotLabel,
                 })
             .toList();
+        final weather = repository.currentWeather;
         return {
           'localDateTime': DateFormat('EEEE, MMM d, yyyy – hh:mm a').format(now),
           'seniorName': repository.medicalCard.seniorName,
@@ -323,6 +380,8 @@ class JoseToolExecutor {
           'pendingMedicines': pendingMeds,
           'takenCount': repository.takenMedicinesCount,
           'totalMedicines': repository.medicines.length,
+          if (weather != null)
+            'weatherSummary': WeatherService.formatJoseAssessment(weather),
           'activeServiceRequests': repository.serviceRequests
               .map((r) => {'title': r.title, 'status': r.statusLabel})
               .toList(),

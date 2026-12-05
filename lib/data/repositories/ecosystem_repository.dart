@@ -3,11 +3,15 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wecare/data/services/alarm_ringer_service.dart';
+import 'package:wecare/data/services/auth_security.dart';
 import 'package:wecare/data/services/external_launch_service.dart';
 import 'package:wecare/data/services/local_medicine_notification_service.dart';
+import 'package:wecare/data/services/medical_report_ai_service.dart';
+import 'package:wecare/data/services/report_pdf_converter.dart';
 import 'package:wecare/data/services/scam_detector_service.dart';
 import 'package:wecare/data/services/supabase_sync_service.dart';
 import 'package:wecare/data/services/voice_intent_service.dart';
+import 'package:wecare/data/services/weather_service.dart';
 import 'package:wecare/domain/models/wecare_models.dart';
 
 /// Single reactive source of truth connecting Senior, Child, Volunteer,
@@ -20,6 +24,9 @@ class EcosystemRepository extends ChangeNotifier {
     SupabaseSyncService? supabaseService,
     LocalMedicineNotificationService? medicineNotifications,
     AlarmRingerService? alarmRinger,
+    WeatherService? weatherService,
+    MedicalReportAiService? medicalReportAiService,
+    DateTime Function()? clock,
     bool startAuthenticated = false,
   })  : _prefs = prefs,
         _scamDetector = scamDetector,
@@ -27,7 +34,13 @@ class EcosystemRepository extends ChangeNotifier {
         _medicineNotifications = medicineNotifications ??
             LocalMedicineNotificationService(enablePlatformPlugin: false),
         _alarmRinger =
-            alarmRinger ?? AlarmRingerService(enableNativeAudio: false) {
+            alarmRinger ?? AlarmRingerService(enableNativeAudio: false),
+        _weatherService =
+            weatherService ?? WeatherService(enablePlatformLocation: false),
+        _medicalReportAi =
+            medicalReportAiService ??
+            MedicalReportAiService(enableNetworkCalls: false),
+        _clock = clock ?? DateTime.now {
     if (startAuthenticated) {
       _authStage = AuthEntryStage.authenticated;
     }
@@ -40,6 +53,9 @@ class EcosystemRepository extends ChangeNotifier {
   final SupabaseSyncService _supabase;
   final LocalMedicineNotificationService _medicineNotifications;
   final AlarmRingerService _alarmRinger;
+  final WeatherService _weatherService;
+  final MedicalReportAiService _medicalReportAi;
+  final DateTime Function() _clock;
 
   static const String _keyViewMode = 'wecare_view_mode';
   static const String _keyModeLocked = 'wecare_mode_locked';
@@ -53,37 +69,55 @@ class EcosystemRepository extends ChangeNotifier {
   static const String _keyGeminiApiKey = 'wecare_gemini_api_key';
   static const String _keyAiProvider = 'wecare_ai_provider';
   static const String _keyAccountsJson = 'wecare_accounts_json';
+  static const String _keyAuthenticated = 'wecare_is_authenticated';
+  static const String _keyActiveAccountId = 'wecare_active_account_id';
+  static const String _keyWeatherJson = 'wecare_weather_json';
+  static const String _keyLastDailyResetDate = 'wecare_last_daily_reset_date';
+  static const String _keyElderRoutineJson = 'wecare_elder_routine_json';
+
+  WeatherReport? _currentWeather;
+  bool _isLoadingWeather = false;
+  String? _weatherNote;
+  String? _lastDailyResetDate;
+  ElderCareRoutine? _elderRoutine;
+  bool _isGeneratingRoutine = false;
+  String? _routineStatusMessage;
 
   String _geminiApiKey = const String.fromEnvironment('GEMINI_API_KEY');
   VoiceAiProvider _aiProvider = VoiceAiProvider.gemini;
   AuthEntryStage _authStage = AuthEntryStage.welcome;
   String? _activeVolunteerKycId;
   String _activeAccountId = 'acc_senior_narayanan';
+  String? _pendingSeniorOtpCode;
+  String? _pendingSeniorOtpPhone;
 
   final List<WeCareAccount> _accounts = <WeCareAccount>[
-    const WeCareAccount(
+    WeCareAccount(
       id: 'acc_senior_narayanan',
       fullName: 'Harry (72)',
       role: AppRole.senior,
       contact: '+91 8281363016',
       wardLabel: 'House #14, Green Park, Ward 12',
       subtitle: 'Senior Account • Mobile App (WECARE-W12-N14)',
+      pinHash: AuthSecurity.hashSecret('1234', salt: 'seed_harry_pin'),
     ),
-    const WeCareAccount(
+    WeCareAccount(
       id: 'acc_family_meera',
       fullName: 'Surya',
       role: AppRole.child,
       contact: '+91 6238025057',
       wardLabel: 'Bengaluru • Family Caregiver',
       subtitle: 'Family Member Account • Mobile App',
+      passwordHash: AuthSecurity.hashSecret('wecare123', salt: 'seed_surya_pw'),
     ),
-    const WeCareAccount(
+    WeCareAccount(
       id: 'acc_admin_ward12',
       fullName: 'Suresh Nair & Aarav Sharma',
       role: AppRole.admin,
       contact: 'admin@ward12rwa.org',
       wardLabel: 'Indiranagar Ward 12',
       subtitle: 'Admin Account (Volunteer + RWA) • Desktop App',
+      passwordHash: AuthSecurity.hashSecret('wecare123', salt: 'seed_admin_pw'),
     ),
   ];
 
@@ -537,18 +571,169 @@ class EcosystemRepository extends ChangeNotifier {
       List.unmodifiable(_communityEvents);
   List<WardSummary> get wardSummaries => List.unmodifiable(_wardSummaries);
 
+  WeatherReport? get currentWeather => _currentWeather;
+  bool get isLoadingWeather => _isLoadingWeather;
+  String? get weatherNote => _weatherNote;
+  ElderCareRoutine? get elderCareRoutine => _elderRoutine;
+  bool get isGeneratingRoutine => _isGeneratingRoutine;
+  String? get routineStatusMessage => _routineStatusMessage;
+
+  Future<ElderCareRoutine> analyzeMedicalReportAndPublishRoutine({
+    String reportNotes = '',
+    Uint8List? fileBytes,
+    String? fileName,
+  }) async {
+    _isGeneratingRoutine = true;
+    _routineStatusMessage = null;
+    notifyListeners();
+
+    var resolvedBytes = fileBytes;
+    var resolvedName = fileName;
+    if (resolvedBytes != null && resolvedBytes.isNotEmpty) {
+      final converted = await ReportPdfConverter.ensurePdf(
+        bytes: resolvedBytes,
+        fileName: resolvedName ?? 'medical_report',
+      );
+      resolvedBytes = converted.pdfBytes;
+      resolvedName = converted.pdfFileName;
+    }
+
+    final result = await _medicalReportAi.analyzeReport(
+      patientProfile: _medicalCard,
+      uploadedBy: activeAccount.fullName,
+      reportNotes: reportNotes,
+      fileBytes: resolvedBytes,
+      fileName: resolvedName,
+      overrideApiKey: _geminiApiKey,
+    );
+
+    _elderRoutine = result.routine;
+    _routineStatusMessage = result.statusNote;
+    _isGeneratingRoutine = false;
+    notifyListeners();
+
+    await _prefs?.setString(
+      _keyElderRoutineJson,
+      jsonEncode(result.routine.toJson()),
+    );
+    return result.routine;
+  }
+
+  Future<void> clearElderRoutine() async {
+    _elderRoutine = null;
+    _routineStatusMessage = null;
+    notifyListeners();
+    await _prefs?.remove(_keyElderRoutineJson);
+  }
+
+  Future<WeatherReport?> refreshWeather({
+    bool requestPermission = true,
+  }) async {
+    if (_isLoadingWeather) return _currentWeather;
+    _isLoadingWeather = true;
+    notifyListeners();
+
+    final result = await _weatherService.fetchCurrentWeather(
+      requestPermissionIfNeeded: requestPermission,
+    );
+    _isLoadingWeather = false;
+    _weatherNote = result.note;
+    if (result.report != null) {
+      _currentWeather = result.report;
+      await _prefs?.setString(
+        _keyWeatherJson,
+        jsonEncode(result.report!.toJson()),
+      );
+    }
+    notifyListeners();
+    return _currentWeather;
+  }
+
+  String _dateKey(DateTime dt) =>
+      '${dt.year.toString().padLeft(4, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+
+  String get lastDailyResetDate => _lastDailyResetDate ?? _dateKey(_clock());
+
   Future<void> initializeServices() async {
     await _medicineNotifications.initialize(
       onMedicineTakenFromNotification: (medId) {
         markMedicineTakenFromNotification(medId);
       },
     );
+    await ensureDailyRefresh();
     await _medicineNotifications.syncDailyReminders(_medicines);
     await flushOfflineMedicineQueue();
     _subscribeRemoteSeniorStatus();
     _subscribeRemoteMedicines();
     _subscribeRemoteSos();
     _startMedicineAlarmClock();
+  }
+
+  /// Checks whether the calendar date changed since the last intake reset and
+  /// refreshes all daily medicine `taken` states + daily check-in when a new day starts.
+  Future<bool> ensureDailyRefresh({bool forceReset = false}) async {
+    final todayKey = _dateKey(_clock());
+    if (!forceReset && _lastDailyResetDate == todayKey) {
+      return false;
+    }
+    _resetDailyIntakeState(todayKey);
+    notifyListeners();
+    await _persistDailyReset(todayKey);
+    return true;
+  }
+
+  void _resetDailyIntakeState(String todayKey) {
+    _lastDailyResetDate = todayKey;
+    for (var i = 0; i < _medicines.length; i++) {
+      _medicines[i] = _medicines[i].copyWith(taken: false);
+    }
+    _checkedInToday = false;
+    _restingToday = false;
+    _checkInTimeLabel = 'Waiting for morning check-in';
+    _missedCheckInAlertActive = false;
+    _firedMedicineAlarmKeys.clear();
+    _pendingOfflineMedicineIds.clear();
+  }
+
+  Future<void> _persistDailyReset(String todayKey) async {
+    await _prefs?.setString(_keyLastDailyResetDate, todayKey);
+    await _prefs?.setBool(_keyCheckedInToday, false);
+    await _prefs?.setBool(_keyRestingToday, false);
+    await _prefs?.setStringList(_keyPendingOfflineMedSync, const <String>[]);
+    await _persistMedicines();
+    for (final med in _medicines) {
+      unawaited(
+        _supabase.upsertMedicine(
+          seniorId: 'senior_narayanan',
+          fields: {
+            'id': med.id,
+            'name': med.name,
+            'dosage': med.dosage,
+            'slot_label': med.slotLabel,
+            'hour_24': med.hour24,
+            'minute_60': med.minute,
+            'frequency': med.frequency,
+            'taken': false,
+            'refill_requested': med.refillRequested,
+          },
+        ),
+      );
+    }
+    unawaited(
+      _supabase.upsertSeniorStatus(
+        seniorId: 'senior_narayanan',
+        fields: {
+          'checked_in_today': false,
+          'check_in_label': _checkInTimeLabel,
+          'missed_checkin_alert': false,
+          'resting_today': false,
+        },
+      ),
+    );
+  }
+
+  Future<void> resetDailyMedicinesNow() async {
+    await ensureDailyRefresh(forceReset: true);
   }
 
   void _forwardAlarmChange() {
@@ -564,11 +749,15 @@ class EcosystemRepository extends ChangeNotifier {
   }
 
   void _checkDueMedicineAlarms() {
+    final todayKey = _dateKey(_clock());
+    if (_lastDailyResetDate != null && _lastDailyResetDate != todayKey) {
+      unawaited(ensureDailyRefresh());
+    }
     if (_authStage != AuthEntryStage.authenticated ||
         (_activeRole != AppRole.senior && _activeRole != AppRole.splitDemo)) {
       return;
     }
-    final now = DateTime.now();
+    final now = _clock();
     for (final med in _medicines) {
       if (med.taken) continue;
       final lower = med.frequency.toLowerCase();
@@ -808,6 +997,23 @@ class EcosystemRepository extends ChangeNotifier {
         ..addAll(pendingList);
     }
 
+    final todayKey = _dateKey(_clock());
+    _lastDailyResetDate = prefs.getString(_keyLastDailyResetDate);
+    if (_lastDailyResetDate != null && _lastDailyResetDate != todayKey) {
+      // Calendar date rolled over -> reset daily medicine intake & check-in.
+      _resetDailyIntakeState(todayKey);
+      unawaited(_persistDailyReset(todayKey));
+    } else if (_lastDailyResetDate == null) {
+      if (medsRaw != null && _medicines.any((m) => m.taken)) {
+        // Migrating from older build without reset date tracking: start fresh today.
+        _resetDailyIntakeState(todayKey);
+        unawaited(_persistDailyReset(todayKey));
+      } else {
+        _lastDailyResetDate = todayKey;
+        unawaited(prefs.setString(_keyLastDailyResetDate, todayKey));
+      }
+    }
+
     final savedGeminiKey = prefs.getString(_keyGeminiApiKey);
     if (savedGeminiKey != null && savedGeminiKey.trim().isNotEmpty) {
       _geminiApiKey = savedGeminiKey.trim();
@@ -828,11 +1034,63 @@ class EcosystemRepository extends ChangeNotifier {
           _accounts
             ..clear()
             ..addAll(
-              decoded.map(
-                (e) => WeCareAccount.fromJson(e as Map<String, dynamic>),
-              ),
+              decoded.map((e) {
+                var acc = WeCareAccount.fromJson(e as Map<String, dynamic>);
+                // Backfill demo credential hashes if migrating from an older build.
+                if (acc.id == 'acc_senior_narayanan' && acc.pinHash == null) {
+                  acc = acc.copyWith(
+                    pinHash:
+                        AuthSecurity.hashSecret('1234', salt: 'seed_harry_pin'),
+                  );
+                } else if (acc.id == 'acc_family_meera' &&
+                    acc.passwordHash == null) {
+                  acc = acc.copyWith(
+                    passwordHash: AuthSecurity.hashSecret(
+                      'wecare123',
+                      salt: 'seed_surya_pw',
+                    ),
+                  );
+                } else if (acc.id == 'acc_admin_ward12' &&
+                    acc.passwordHash == null) {
+                  acc = acc.copyWith(
+                    passwordHash: AuthSecurity.hashSecret(
+                      'wecare123',
+                      salt: 'seed_admin_pw',
+                    ),
+                  );
+                }
+                return acc;
+              }),
             );
         }
+      } catch (_) {}
+    }
+
+    if (prefs.getBool(_keyAuthenticated) == true) {
+      final savedAccountId = prefs.getString(_keyActiveAccountId);
+      final matched = _accounts.where((a) => a.id == savedAccountId);
+      if (matched.isNotEmpty) {
+        _activeAccountId = matched.first.id;
+        _activeRole = matched.first.role;
+      }
+      _authStage = AuthEntryStage.authenticated;
+    }
+
+    final weatherRaw = prefs.getString(_keyWeatherJson);
+    if (weatherRaw != null && weatherRaw.isNotEmpty) {
+      try {
+        _currentWeather = WeatherReport.fromJson(
+          jsonDecode(weatherRaw) as Map<String, dynamic>,
+        );
+      } catch (_) {}
+    }
+
+    final routineRaw = prefs.getString(_keyElderRoutineJson);
+    if (routineRaw != null && routineRaw.isNotEmpty) {
+      try {
+        _elderRoutine = ElderCareRoutine.fromJson(
+          jsonDecode(routineRaw) as Map<String, dynamic>,
+        );
       } catch (_) {}
     }
   }
@@ -842,6 +1100,18 @@ class EcosystemRepository extends ChangeNotifier {
       _keyAccountsJson,
       jsonEncode(_accounts.map((a) => a.toJson()).toList()),
     );
+  }
+
+  Future<void> _persistSession() async {
+    await _prefs?.setBool(
+      _keyAuthenticated,
+      _authStage == AuthEntryStage.authenticated,
+    );
+    await _prefs?.setString(_keyActiveAccountId, _activeAccountId);
+  }
+
+  Future<void> _clearSession() async {
+    await _prefs?.setBool(_keyAuthenticated, false);
   }
 
   String get geminiApiKey => _geminiApiKey;
@@ -888,6 +1158,9 @@ class EcosystemRepository extends ChangeNotifier {
   }
 
   Future<void> _persistMedicines() async {
+    final todayKey = _dateKey(_clock());
+    _lastDailyResetDate ??= todayKey;
+    await _prefs?.setString(_keyLastDailyResetDate, _lastDailyResetDate!);
     await _prefs?.setString(
       _keyMedicinesJson,
       jsonEncode(_medicines.map((m) => m.toJson()).toList()),
@@ -903,9 +1176,23 @@ class EcosystemRepository extends ChangeNotifier {
   }
 
   // Onboarding & Auth Navigation
+  String? get pendingSeniorOtpCode => _pendingSeniorOtpCode;
+
   void setAuthStage(AuthEntryStage stage) {
     _authStage = stage;
     notifyListeners();
+  }
+
+  Future<void> _activateAuthenticatedAccount(WeCareAccount account) async {
+    _activeAccountId = account.id;
+    _activeRole = account.role;
+    _authStage = AuthEntryStage.authenticated;
+    if (account.role == AppRole.senior) {
+      _seniorSubRoute = SeniorSubRoute.home;
+    }
+    notifyListeners();
+    await _persistSession();
+    _handleRoleTransition(account.role);
   }
 
   void enterPresenterDemo({AppRole role = AppRole.senior}) {
@@ -913,28 +1200,131 @@ class EcosystemRepository extends ChangeNotifier {
     _seniorSubRoute = SeniorSubRoute.home;
     _authStage = AuthEntryStage.authenticated;
     notifyListeners();
+    unawaited(_persistSession());
     _handleRoleTransition(role);
   }
 
   Future<void> signOutToWelcome() async {
     await _supabase.signOut();
+    _pendingSeniorOtpCode = null;
+    _pendingSeniorOtpPhone = null;
     _authStage = AuthEntryStage.welcome;
     _seniorSubRoute = SeniorSubRoute.home;
     notifyListeners();
+    await _clearSession();
   }
 
+  /// Generates and stores a verification OTP for the given 10-digit mobile number.
+  /// Returns a validation error message, or `null` when the OTP is ready.
+  String? requestSeniorOtp(String rawPhone) {
+    if (!AuthSecurity.isValidPhone(rawPhone)) {
+      return 'Please enter a valid 10-digit mobile number.';
+    }
+    _pendingSeniorOtpPhone = AuthSecurity.formatIndianPhone(rawPhone);
+    _pendingSeniorOtpCode = AuthSecurity.generateOtpCode();
+    notifyListeners();
+    return null;
+  }
+
+  /// Verifies the OTP against the issued challenge and signs the senior in.
+  Future<String?> verifySeniorOtpAndSignIn({
+    required String rawPhone,
+    required String otp,
+    SeniorViewMode? preferredMode,
+  }) async {
+    if (!AuthSecurity.isValidPhone(rawPhone)) {
+      return 'Please enter a valid 10-digit mobile number.';
+    }
+    final normalizedPhone = AuthSecurity.formatIndianPhone(rawPhone);
+    if (_pendingSeniorOtpCode == null ||
+        _pendingSeniorOtpPhone != normalizedPhone) {
+      return 'Tap "Send OTP" first to get a 4-digit verification code for this number.';
+    }
+    if (otp.trim() != _pendingSeniorOtpCode) {
+      return 'Incorrect OTP code. Please check the 4-digit code shown above and try again.';
+    }
+
+    _pendingSeniorOtpCode = null;
+    _pendingSeniorOtpPhone = null;
+    if (preferredMode != null) {
+      _seniorViewMode = preferredMode;
+    }
+
+    final existing = accountsForRole(AppRole.senior).where(
+      (a) => AuthSecurity.identifiersMatch(a.contact, normalizedPhone),
+    );
+    late final WeCareAccount account;
+    if (existing.isNotEmpty) {
+      account = existing.first;
+    } else {
+      account = WeCareAccount(
+        id: 'acc_senior_${DateTime.now().millisecondsSinceEpoch}',
+        fullName: _medicalCard.seniorName,
+        role: AppRole.senior,
+        contact: normalizedPhone,
+        wardLabel: _medicalCard.address,
+        subtitle: 'Senior Account • Mobile App',
+      );
+      _accounts.add(account);
+      await _persistAccounts();
+    }
+
+    await _supabase.signInWithQrOrOtpDemo();
+    await _activateAuthenticatedAccount(account);
+    return null;
+  }
+
+  /// Signs a senior in using their registered mobile number + 4-digit Quick PIN.
+  Future<String?> verifySeniorPinAndSignIn({
+    required String rawPhone,
+    required String pin,
+    SeniorViewMode? preferredMode,
+  }) async {
+    if (!AuthSecurity.isValidPhone(rawPhone)) {
+      return 'Please enter a valid 10-digit mobile number.';
+    }
+    final pinError = AuthSecurity.validatePin(pin);
+    if (pinError != null) {
+      return pinError;
+    }
+    final normalizedPhone = AuthSecurity.formatIndianPhone(rawPhone);
+    final matches = accountsForRole(AppRole.senior).where(
+      (a) => AuthSecurity.identifiersMatch(a.contact, normalizedPhone),
+    );
+    if (matches.isEmpty) {
+      return 'No Senior account found for $normalizedPhone. Use "Send OTP" or create a new Senior account.';
+    }
+    final account = matches.first;
+    if (!AuthSecurity.verifySecret(pin.trim(), account.pinHash)) {
+      return 'Incorrect 4-digit PIN. Please try again or sign in with OTP.';
+    }
+    if (preferredMode != null) {
+      _seniorViewMode = preferredMode;
+    }
+    await _activateAuthenticatedAccount(account);
+    return null;
+  }
+
+  /// Instant Family QR pairing sign-in for Seniors who cannot type passwords.
   Future<void> completeSeniorSignIn({SeniorViewMode? preferredMode}) async {
     await _supabase.signInWithQrOrOtpDemo();
     if (preferredMode != null) {
       _seniorViewMode = preferredMode;
     }
-    _activeRole = AppRole.senior;
-    _seniorSubRoute = SeniorSubRoute.home;
-    _authStage = AuthEntryStage.authenticated;
-    notifyListeners();
+    final seniors = accountsForRole(AppRole.senior);
+    if (seniors.isNotEmpty) {
+      await _activateAuthenticatedAccount(seniors.first);
+    } else {
+      _activeRole = AppRole.senior;
+      _seniorSubRoute = SeniorSubRoute.home;
+      _authStage = AuthEntryStage.authenticated;
+      notifyListeners();
+      await _persistSession();
+    }
   }
 
-  Future<void> completeSeniorOnboarding({
+  /// Registers a new Senior account through the 3-step assisted onboarding wizard.
+  Future<String?> completeSeniorOnboarding({
     required String name,
     required int age,
     required String localeCode,
@@ -947,18 +1337,55 @@ class EcosystemRepository extends ChangeNotifier {
     required String neighbourPhone,
     required String emergencyContactName,
     required String emergencyContactPhone,
+    String? seniorPhone,
+    String? quickPin,
   }) async {
-    final seniorName =
-        name.trim().isEmpty ? _medicalCard.seniorName : name.trim();
+    final trimmedName = name.trim();
+    if (trimmedName.length < 2) {
+      return 'Please enter the senior\'s full name.';
+    }
+    if (age < 40 || age > 120) {
+      return 'Please enter a valid age between 40 and 120.';
+    }
+
+    final rawPhone =
+        (seniorPhone != null && seniorPhone.trim().isNotEmpty)
+            ? seniorPhone.trim()
+            : emergencyContactPhone.trim();
+    if (!AuthSecurity.isValidPhone(rawPhone)) {
+      return 'Please enter a valid 10-digit mobile number for the Senior account.';
+    }
+    final normalizedSeniorPhone = AuthSecurity.formatIndianPhone(rawPhone);
+
+    String? pinHash;
+    if (quickPin != null && quickPin.trim().isNotEmpty) {
+      final pinError = AuthSecurity.validatePin(quickPin);
+      if (pinError != null) {
+        return pinError;
+      }
+      pinHash = AuthSecurity.hashSecret(quickPin.trim());
+    }
+
+    final existingSenior = accountsForRole(AppRole.senior).where(
+      (a) => AuthSecurity.identifiersMatch(a.contact, normalizedSeniorPhone),
+    );
+    if (existingSenior.isNotEmpty) {
+      return 'A Senior account with mobile number $normalizedSeniorPhone already exists. Please Sign In instead.';
+    }
+
+    final normalizedEmergencyPhone = AuthSecurity.isValidPhone(emergencyContactPhone)
+        ? AuthSecurity.formatIndianPhone(emergencyContactPhone)
+        : normalizedSeniorPhone;
+
     _medicalCard = _medicalCard.copyWith(
-      seniorName: seniorName,
+      seniorName: trimmedName,
       age: age,
       bloodGroup: bloodGroup,
       conditions: conditions,
       allergies: allergies,
       address: address,
       emergencyContactName: emergencyContactName,
-      emergencyContactPhone: emergencyContactPhone,
+      emergencyContactPhone: normalizedEmergencyPhone,
     );
     _localeCode = localeCode;
     _seniorViewMode = viewMode;
@@ -968,7 +1395,9 @@ class EcosystemRepository extends ChangeNotifier {
         LinkedNeighbour(
           id: 'nbr_${DateTime.now().millisecondsSinceEpoch}',
           name: neighbourName.trim(),
-          phone: neighbourPhone.trim(),
+          phone: AuthSecurity.isValidPhone(neighbourPhone)
+              ? AuthSecurity.formatIndianPhone(neighbourPhone)
+              : neighbourPhone.trim(),
           distanceLabel: 'Next Door',
           houseLabel: 'Linked in Setup',
           isPrimary: true,
@@ -977,24 +1406,20 @@ class EcosystemRepository extends ChangeNotifier {
       await _persistNeighbours();
     }
     final accountId = 'acc_senior_${DateTime.now().millisecondsSinceEpoch}';
-    _accounts.add(
-      WeCareAccount(
-        id: accountId,
-        fullName: '$seniorName ($age)',
-        role: AppRole.senior,
-        contact: emergencyContactPhone,
-        wardLabel: address,
-        subtitle: 'Senior Account • Mobile App',
-      ),
+    final account = WeCareAccount(
+      id: accountId,
+      fullName: '$trimmedName ($age)',
+      role: AppRole.senior,
+      contact: normalizedSeniorPhone,
+      wardLabel: address,
+      subtitle: 'Senior Account • Mobile App',
+      pinHash: pinHash,
     );
-    _activeAccountId = accountId;
+    _accounts.add(account);
     await _persistAccounts();
-    _activeRole = AppRole.senior;
-    _seniorSubRoute = SeniorSubRoute.home;
-    _authStage = AuthEntryStage.authenticated;
-    notifyListeners();
+    await _activateAuthenticatedAccount(account);
     await _supabase.upsertSeniorStatus(
-      seniorId: 'senior_narayanan',
+      seniorId: accountId,
       fields: {
         'name': _medicalCard.seniorName,
         'age': _medicalCard.age,
@@ -1006,17 +1431,178 @@ class EcosystemRepository extends ChangeNotifier {
         'locale_code': localeCode,
       },
     );
+    return null;
   }
 
   Future<void> switchToAccount(WeCareAccount account) async {
-    _activeAccountId = account.id;
-    _activeRole = account.role;
-    _authStage = AuthEntryStage.authenticated;
-    if (account.role == AppRole.senior) {
-      _seniorSubRoute = SeniorSubRoute.home;
+    await _activateAuthenticatedAccount(account);
+  }
+
+  /// Registers a validated Family Member or Admin/Volunteer account.
+  /// Returns a user-facing validation/backend error message, or `null` on success.
+  Future<String?> registerAccount({
+    required String fullName,
+    required AppRole role,
+    required String contact,
+    required String wardLabel,
+    required String password,
+    required String confirmPassword,
+    bool volunteerPendingKyc = false,
+    String? kycSummary,
+  }) async {
+    final trimmedName = fullName.trim();
+    if (trimmedName.length < 2) {
+      return 'Please enter your full name (at least 2 characters).';
     }
-    notifyListeners();
-    _handleRoleTransition(account.role);
+    if (!AuthSecurity.isValidEmailOrPhone(contact)) {
+      return 'Please enter a valid email address or 10-digit mobile number.';
+    }
+    final passwordError = AuthSecurity.validatePassword(password);
+    if (passwordError != null) {
+      return passwordError;
+    }
+    if (password != confirmPassword) {
+      return 'Password and Confirm Password do not match.';
+    }
+
+    final normalizedContact = AuthSecurity.normalizeIdentifier(contact);
+    final formattedContact = AuthSecurity.isValidPhone(contact)
+        ? AuthSecurity.formatIndianPhone(contact)
+        : normalizedContact;
+
+    final duplicate = accountsForRole(role).where(
+      (a) => AuthSecurity.identifiersMatch(a.contact, normalizedContact),
+    );
+    if (duplicate.isNotEmpty) {
+      return 'An account for "$formattedContact" already exists. Please switch to Sign In.';
+    }
+
+    if (_supabase.isConnected && formattedContact.contains('@')) {
+      final supabaseError = await _supabase.signUpWithEmail(
+        email: formattedContact,
+        password: password,
+        fullName: trimmedName,
+        role: role == AppRole.admin ? 'rwa_admin' : role.name,
+      );
+      if (supabaseError != null) {
+        return supabaseError;
+      }
+    }
+
+    final trimmedWard =
+        wardLabel.trim().isEmpty ? 'Indiranagar Ward 12' : wardLabel.trim();
+    final id = 'acc_${role.name}_${DateTime.now().millisecondsSinceEpoch}';
+    final account = WeCareAccount(
+      id: id,
+      fullName: trimmedName,
+      role: role,
+      contact: formattedContact,
+      wardLabel: trimmedWard,
+      subtitle: role == AppRole.child
+          ? 'Family Member Account • Mobile App'
+          : volunteerPendingKyc
+              ? 'Admin Account (Pending RWA KYC) • Desktop App'
+              : 'Admin Account (Volunteer + RWA) • Desktop App',
+      approved: !volunteerPendingKyc,
+      passwordHash: AuthSecurity.hashSecret(password),
+    );
+    _accounts.add(account);
+    await _persistAccounts();
+
+    if (volunteerPendingKyc) {
+      final kycId = 'kyc_${DateTime.now().millisecondsSinceEpoch}';
+      final summaryText = (kycSummary == null || kycSummary.trim().isEmpty)
+          ? 'Submitted via Admin Account Registration'
+          : kycSummary.trim();
+      final candidate = VolunteerKycCandidate(
+        id: kycId,
+        name: trimmedName,
+        roleLabel: 'Volunteer & Community Admin • Silver Wisdom & Escort Hub',
+        addressLabel: trimmedWard,
+        verificationSummary: summaryText,
+        approved: false,
+      );
+      _kycCandidates.insert(0, candidate);
+      _activeVolunteerKycId = kycId;
+      await _supabase.insertVolunteerKyc({
+        'id': kycId,
+        'name': candidate.name,
+        'role_label': candidate.roleLabel,
+        'address_label': candidate.addressLabel,
+        'verification_summary': candidate.verificationSummary,
+        'approved': false,
+      });
+    }
+
+    await _activateAuthenticatedAccount(account);
+    return null;
+  }
+
+  /// Signs in a Family Member or Admin using verified credentials.
+  /// Returns a user-facing error message, or `null` on success.
+  Future<String?> signInWithCredentials({
+    required AppRole role,
+    required String identifier,
+    required String password,
+  }) async {
+    final trimmedId = identifier.trim();
+    if (trimmedId.isEmpty) {
+      return 'Please enter your registered email address or 10-digit mobile number.';
+    }
+    if (!AuthSecurity.isValidEmailOrPhone(trimmedId)) {
+      return 'Please enter a valid email address or 10-digit mobile number.';
+    }
+    if (password.isEmpty) {
+      return 'Please enter your password.';
+    }
+
+    final normalizedId = AuthSecurity.normalizeIdentifier(trimmedId);
+    final roleAccounts = accountsForRole(role);
+    final matching = roleAccounts.where(
+      (a) => AuthSecurity.identifiersMatch(a.contact, normalizedId),
+    );
+
+    if (_supabase.isConnected && normalizedId.contains('@')) {
+      final supabaseError = await _supabase.signInWithEmail(
+        email: normalizedId,
+        password: password,
+      );
+      if (supabaseError != null) {
+        return supabaseError;
+      }
+      // If Supabase authenticated a valid cloud user without a local cache yet:
+      if (matching.isEmpty) {
+        final cloudMirror = WeCareAccount(
+          id: 'acc_${role.name}_${DateTime.now().millisecondsSinceEpoch}',
+          fullName: normalizedId.split('@').first,
+          role: role,
+          contact: normalizedId,
+          wardLabel: 'Indiranagar Ward 12',
+          subtitle: role == AppRole.child
+              ? 'Family Member Account • Mobile App'
+              : 'Admin Account (Volunteer + RWA) • Desktop App',
+          passwordHash: AuthSecurity.hashSecret(password),
+        );
+        _accounts.add(cloudMirror);
+        await _persistAccounts();
+        await _activateAuthenticatedAccount(cloudMirror);
+        return null;
+      }
+    }
+
+    if (matching.isEmpty) {
+      final roleLabel =
+          role == AppRole.child ? 'Family Member' : 'Admin / Volunteer';
+      return 'No $roleLabel account found for "$trimmedId". Check your details or Create Account.';
+    }
+
+    final account = matching.first;
+    if (!AuthSecurity.verifySecret(password, account.passwordHash)) {
+      return 'Incorrect password. Please try again.';
+    }
+
+    await _activateAuthenticatedAccount(account);
+    return null;
   }
 
   Future<WeCareAccount> createAccount({
@@ -1059,9 +1645,11 @@ class EcosystemRepository extends ChangeNotifier {
               ? 'Admin Account (Volunteer + RWA) • Desktop App'
               : 'Senior Account • Mobile App',
       approved: !volunteerPendingKyc,
+      passwordHash: (password != null && password.isNotEmpty)
+          ? AuthSecurity.hashSecret(password)
+          : null,
     );
     _accounts.add(account);
-    _activeAccountId = id;
     await _persistAccounts();
 
     if (volunteerPendingKyc) {
@@ -1078,44 +1666,36 @@ class EcosystemRepository extends ChangeNotifier {
       _activeVolunteerKycId = kycId;
     }
 
-    _activeRole = role;
-    _authStage = AuthEntryStage.authenticated;
-    notifyListeners();
-    _handleRoleTransition(role);
+    await _activateAuthenticatedAccount(account);
     return account;
   }
 
-  Future<void> signInRole({
+  Future<String?> signInRole({
     required AppRole role,
     String? email,
     String? password,
   }) async {
-    if (email != null && password != null && _supabase.isConnected) {
-      await _supabase.signInWithEmail(email: email, password: password);
+    if (email != null && password != null) {
+      return signInWithCredentials(
+        role: role,
+        identifier: email,
+        password: password,
+      );
     }
     final matching = accountsForRole(role);
-    if (email != null && email.trim().isNotEmpty && matching.isNotEmpty) {
-      final byContact = matching.where(
-        (a) => a.contact.toLowerCase() == email.trim().toLowerCase(),
-      );
-      if (byContact.isNotEmpty) {
-        _activeAccountId = byContact.first.id;
-      } else {
-        _activeAccountId = matching.first.id;
-      }
-    } else if (matching.isNotEmpty) {
-      _activeAccountId = matching.first.id;
+    if (matching.isEmpty) {
+      return 'No account available for this role.';
     }
-    _activeRole = role;
-    _authStage = AuthEntryStage.authenticated;
-    notifyListeners();
-    _handleRoleTransition(role);
+    await _activateAuthenticatedAccount(matching.first);
+    return null;
   }
 
   Future<void> registerVolunteerWithKyc({
     required String name,
     required String addressLabel,
     required String verificationSummary,
+    String contact = 'volunteer@ward12rwa.org',
+    String? password,
   }) async {
     final id = 'kyc_${DateTime.now().millisecondsSinceEpoch}';
     final candidate = VolunteerKycCandidate(
@@ -1129,22 +1709,21 @@ class EcosystemRepository extends ChangeNotifier {
     _kycCandidates.insert(0, candidate);
     _activeVolunteerKycId = id;
     final accId = 'acc_admin_${DateTime.now().millisecondsSinceEpoch}';
-    _accounts.add(
-      WeCareAccount(
-        id: accId,
-        fullName: candidate.name,
-        role: AppRole.admin,
-        contact: 'volunteer@ward12rwa.org',
-        wardLabel: candidate.addressLabel,
-        subtitle: 'Admin Account (Pending RWA KYC) • Desktop App',
-        approved: false,
-      ),
+    final account = WeCareAccount(
+      id: accId,
+      fullName: candidate.name,
+      role: AppRole.admin,
+      contact: contact.trim(),
+      wardLabel: candidate.addressLabel,
+      subtitle: 'Admin Account (Pending RWA KYC) • Desktop App',
+      approved: false,
+      passwordHash: (password != null && password.isNotEmpty)
+          ? AuthSecurity.hashSecret(password)
+          : null,
     );
-    _activeAccountId = accId;
+    _accounts.add(account);
     await _persistAccounts();
-    _activeRole = AppRole.admin;
-    _authStage = AuthEntryStage.authenticated;
-    notifyListeners();
+    await _activateAuthenticatedAccount(account);
     await _supabase.insertVolunteerKyc({
       'id': id,
       'name': candidate.name,

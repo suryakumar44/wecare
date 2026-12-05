@@ -1,16 +1,25 @@
+import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wecare/data/repositories/ecosystem_repository.dart';
+import 'package:wecare/data/services/auth_security.dart';
 import 'package:wecare/data/services/external_launch_service.dart';
 import 'package:wecare/data/services/jose_assistant_controller.dart';
 import 'package:wecare/data/services/jose_audio_io_service.dart';
 import 'package:wecare/data/services/jose_gemini_live_service.dart';
 import 'package:wecare/data/services/jose_storage_service.dart';
 import 'package:wecare/data/services/jose_tool_executor.dart';
+import 'package:wecare/data/services/jose_wake_word_service.dart';
 import 'package:wecare/data/services/local_medicine_notification_service.dart';
+import 'package:wecare/data/services/medical_report_ai_service.dart';
+import 'package:wecare/data/services/report_pdf_converter.dart';
 import 'package:wecare/data/services/scam_detector_service.dart';
 import 'package:wecare/data/services/voice_intent_service.dart';
 import 'package:wecare/data/services/voice_speech_service.dart';
+import 'package:wecare/data/services/weather_service.dart';
 import 'package:wecare/domain/models/jose_models.dart';
 import 'package:wecare/domain/models/wecare_models.dart';
 
@@ -493,6 +502,650 @@ void main() {
         ),
         isTrue,
       );
+    });
+  });
+
+  group('Authentication, Registration & Session Persistence', () {
+    test('AuthSecurity normalizes phone identifiers and verifies salted hashes',
+        () {
+      expect(
+        AuthSecurity.identifiersMatch('8281363016', '+91 8281363016'),
+        isTrue,
+      );
+      expect(
+        AuthSecurity.identifiersMatch('08281363016', '8281363016'),
+        isTrue,
+      );
+      expect(AuthSecurity.isValidPhone('8281363016'), isTrue);
+      expect(AuthSecurity.isValidPhone('12345'), isFalse);
+
+      final hashed = AuthSecurity.hashSecret('mySecret99');
+      expect(hashed, startsWith('v1:'));
+      expect(AuthSecurity.verifySecret('mySecret99', hashed), isTrue);
+      expect(AuthSecurity.verifySecret('wrongPass', hashed), isFalse);
+    });
+
+    test('validates Family registration, blocks duplicates, and persists session',
+        () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final repo = EcosystemRepository(prefs: prefs);
+      addTearDown(repo.dispose);
+
+      // Invalid short password rejected
+      final shortPassErr = await repo.registerAccount(
+        fullName: 'Meera Nair',
+        role: AppRole.child,
+        contact: 'meera@wecare.org',
+        wardLabel: 'Bengaluru',
+        password: '123',
+        confirmPassword: '123',
+      );
+      expect(shortPassErr, contains('at least 6'));
+      expect(repo.authStage, AuthEntryStage.welcome);
+
+      // Password mismatch rejected
+      final mismatchErr = await repo.registerAccount(
+        fullName: 'Meera Nair',
+        role: AppRole.child,
+        contact: 'meera@wecare.org',
+        wardLabel: 'Bengaluru',
+        password: 'password1',
+        confirmPassword: 'password2',
+      );
+      expect(mismatchErr, contains('do not match'));
+
+      // Valid registration succeeds and stores salted password hash
+      final okErr = await repo.registerAccount(
+        fullName: 'Meera Nair',
+        role: AppRole.child,
+        contact: 'meera@wecare.org',
+        wardLabel: 'Bengaluru',
+        password: 'password123',
+        confirmPassword: 'password123',
+      );
+      expect(okErr, isNull);
+      expect(repo.authStage, AuthEntryStage.authenticated);
+      expect(repo.activeAccount.fullName, 'Meera Nair');
+      expect(repo.activeAccount.passwordHash, isNot(equals('password123')));
+
+      // Duplicate contact rejected
+      final dupErr = await repo.registerAccount(
+        fullName: 'Meera Duplicate',
+        role: AppRole.child,
+        contact: 'MEERA@wecare.org',
+        wardLabel: 'Bengaluru',
+        password: 'password123',
+        confirmPassword: 'password123',
+      );
+      expect(dupErr, contains('already exists'));
+
+      // App restart restores logged-in session cleanly
+      final restartedRepo = EcosystemRepository(prefs: prefs);
+      addTearDown(restartedRepo.dispose);
+      expect(restartedRepo.authStage, AuthEntryStage.authenticated);
+      expect(restartedRepo.activeAccount.contact, 'meera@wecare.org');
+
+      // Wrong password rejected after sign out
+      await restartedRepo.signOutToWelcome();
+      expect(restartedRepo.authStage, AuthEntryStage.welcome);
+
+      final wrongLogin = await restartedRepo.signInWithCredentials(
+        role: AppRole.child,
+        identifier: 'meera@wecare.org',
+        password: 'wrongpassword',
+      );
+      expect(wrongLogin, contains('Incorrect password'));
+      expect(restartedRepo.authStage, AuthEntryStage.welcome);
+
+      // Correct password signs back in
+      final validLogin = await restartedRepo.signInWithCredentials(
+        role: AppRole.child,
+        identifier: 'meera@wecare.org',
+        password: 'password123',
+      );
+      expect(validLogin, isNull);
+      expect(restartedRepo.authStage, AuthEntryStage.authenticated);
+
+      // Sign out clears persisted session across restart
+      await restartedRepo.signOutToWelcome();
+      final afterSignOutRepo = EcosystemRepository(prefs: prefs);
+      addTearDown(afterSignOutRepo.dispose);
+      expect(afterSignOutRepo.authStage, AuthEntryStage.welcome);
+    });
+
+    test('verifies Senior OTP and 4-digit Quick PIN accurately', () async {
+      final repo = EcosystemRepository();
+      addTearDown(repo.dispose);
+
+      expect(repo.requestSeniorOtp('123'), contains('valid 10-digit'));
+      expect(repo.requestSeniorOtp('8281363016'), isNull);
+      final generatedOtp = repo.pendingSeniorOtpCode;
+      expect(generatedOtp, isNotNull);
+      expect(generatedOtp!.length, 4);
+
+      final wrongOtpErr = await repo.verifySeniorOtpAndSignIn(
+        rawPhone: '8281363016',
+        otp: '0000',
+      );
+      expect(wrongOtpErr, contains('Incorrect OTP'));
+      expect(repo.authStage, AuthEntryStage.welcome);
+
+      final okOtpErr = await repo.verifySeniorOtpAndSignIn(
+        rawPhone: '+91 8281363016',
+        otp: generatedOtp,
+      );
+      expect(okOtpErr, isNull);
+      expect(repo.authStage, AuthEntryStage.authenticated);
+
+      await repo.signOutToWelcome();
+
+      // Test seeded Harry PIN ('1234') vs wrong PIN
+      final badPinErr = await repo.verifySeniorPinAndSignIn(
+        rawPhone: '8281363016',
+        pin: '9999',
+      );
+      expect(badPinErr, contains('Incorrect 4-digit PIN'));
+
+      final okPinErr = await repo.verifySeniorPinAndSignIn(
+        rawPhone: '8281363016',
+        pin: '1234',
+      );
+      expect(okPinErr, isNull);
+      expect(repo.authStage, AuthEntryStage.authenticated);
+    });
+  });
+
+  group('WeatherService & Jose Weather Assessment', () {
+    test('detects device coordinates, fetches live forecast & lets Jose assess it',
+        () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+
+      final mockClient = MockClient((request) async {
+        if (request.url.host == 'api.open-meteo.com') {
+          return http.Response(
+            jsonEncode({
+              'current': {
+                'temperature_2m': 31.4,
+                'relative_humidity_2m': 78,
+                'apparent_temperature': 35.2,
+                'is_day': 1,
+                'weather_code': 61,
+                'wind_speed_10m': 14.5,
+              },
+              'daily': {
+                'temperature_2m_max': [33.0],
+                'temperature_2m_min': [25.0],
+                'precipitation_probability_max': [75],
+              },
+            }),
+            200,
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'locality': 'Edappally',
+            'city': 'Kochi',
+            'principalSubdivision': 'Kerala',
+          }),
+          200,
+        );
+      });
+
+      final weatherService = WeatherService(
+        httpClient: mockClient,
+        locationResolverOverride: () async => const ResolvedCoordinates(
+          latitude: 9.9312,
+          longitude: 76.2673,
+          isDeviceGps: true,
+        ),
+      );
+
+      final repo = EcosystemRepository(
+        prefs: prefs,
+        weatherService: weatherService,
+      );
+      addTearDown(repo.dispose);
+
+      // Tool execution fetches weather from device coordinates
+      final executor = JoseToolExecutor(
+        repository: repo,
+        launchService: const ExternalLaunchService(enableLaunch: false),
+      );
+      final toolResult = await executor.execute(
+        call: GeminiToolCall(
+          id: 'tc_weather',
+          name: 'get_current_weather',
+          args: const {'refresh': true},
+        ),
+        reminders: const [],
+        onSaveReminders: (_) async {},
+        onSwitchLanguage: (_) async {},
+        onEndConversation: (_) async {},
+      );
+
+      expect(toolResult['status'], 'ok');
+      expect(toolResult['location'], 'Edappally, Kochi');
+      expect(toolResult['isDeviceGpsLocation'], isTrue);
+      expect(toolResult['seniorAssessment'], contains('31°C'));
+      expect(toolResult['seniorAssessment'], contains('Rainy'));
+      expect(toolResult['seniorAssessment'], contains('umbrella'));
+
+      // Cached weather persists across repository restart
+      final restoredRepo = EcosystemRepository(
+        prefs: prefs,
+        weatherService: weatherService,
+      );
+      addTearDown(restoredRepo.dispose);
+      expect(restoredRepo.currentWeather, isNotNull);
+      expect(restoredRepo.currentWeather!.locationLabel, 'Edappally, Kochi');
+
+      // Asking Jose via text answers using device-location weather assessment
+      final controller = JoseAssistantController(
+        repository: restoredRepo,
+        storage: JoseStorageService(prefs: prefs),
+        audioIo: JoseAudioIoService(enablePlatformPlugins: false),
+        geminiLive: JoseGeminiLiveService(),
+        toolExecutor: executor,
+        enablePlatformPermissions: false,
+        enableLiveConnection: false,
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      await controller.sendTextMessage('How is the weather outside today?');
+
+      expect(
+        controller.messages.any(
+          (m) =>
+              m.sender == JoseMessageSender.systemTool &&
+              m.toolName == 'get_current_weather',
+        ),
+        isTrue,
+      );
+      expect(
+        controller.messages.any(
+          (m) =>
+              m.sender == JoseMessageSender.jose &&
+              m.text.contains('Edappally, Kochi') &&
+              m.text.contains('umbrella'),
+        ),
+        isTrue,
+      );
+    });
+  });
+
+  group('JoseSecretVault & API key isolation', () {
+    test('provides embedded runtime key without persisting plaintext to prefs',
+        () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final repo = EcosystemRepository(prefs: prefs);
+      addTearDown(repo.dispose);
+
+      final storage = JoseStorageService(prefs: prefs);
+      final controller = JoseAssistantController(
+        repository: repo,
+        storage: storage,
+        audioIo: JoseAudioIoService(enablePlatformPlugins: false),
+        geminiLive: JoseGeminiLiveService(),
+        toolExecutor: JoseToolExecutor(
+          repository: repo,
+          launchService: const ExternalLaunchService(enableLaunch: false),
+        ),
+        enablePlatformPermissions: false,
+        enableLiveConnection: false,
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+
+      // Default key resolves dynamically without polluting SharedPreferences or override field
+      final builtInKey = JoseConstants.resolvedDefaultGeminiApiKey;
+      expect(builtInKey.length, 53);
+      expect(controller.effectiveApiKey, builtInKey);
+      expect(controller.hasCustomOverrideApiKey, isFalse);
+      expect(controller.customOverrideApiKey, isEmpty);
+
+      // Saving non-key setting keeps SharedPreferences free of the built-in key
+      await controller.updateSettings(
+        controller.settings.copyWith(voiceName: 'Aoede'),
+      );
+      final rawPrefs = prefs.getString('jose_settings_v1') ?? '';
+      expect(rawPrefs, isNot(contains(builtInKey)));
+
+      // Setting custom override uses custom key, and clearing reverts to built-in key
+      await controller.updateSettings(
+        controller.settings.copyWith(geminiApiKey: 'custom_override_123'),
+      );
+      expect(controller.hasCustomOverrideApiKey, isTrue);
+      expect(controller.effectiveApiKey, 'custom_override_123');
+
+      await controller.updateSettings(
+        controller.settings.copyWith(geminiApiKey: ''),
+      );
+      expect(controller.hasCustomOverrideApiKey, isFalse);
+      expect(controller.effectiveApiKey, builtInKey);
+    });
+  });
+
+  group('Daily Medicine Intake Refresh & AI Medical Report Routine', () {
+    test('automatically resets daily medicine intake & check-in on a new day',
+        () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+
+      final day1Repo = EcosystemRepository(
+        prefs: prefs,
+        clock: () => DateTime(2026, 12, 5, 9, 0),
+      );
+      addTearDown(day1Repo.dispose);
+
+      // Senior marks medicines taken and checks in on Dec 5
+      day1Repo.toggleMedicineTaken(day1Repo.medicines.first.id);
+      await day1Repo.logWellnessGood();
+      expect(day1Repo.takenMedicinesCount, 1);
+      expect(day1Repo.checkedInToday, isTrue);
+
+      // Re-opening later on the SAME day preserves taken status
+      final sameDayRepo = EcosystemRepository(
+        prefs: prefs,
+        clock: () => DateTime(2026, 12, 5, 20, 0),
+      );
+      addTearDown(sameDayRepo.dispose);
+      expect(sameDayRepo.takenMedicinesCount, 1);
+      expect(sameDayRepo.checkedInToday, isTrue);
+
+      // Opening on the NEXT day (Dec 6) automatically resets taken & check-in
+      final nextDayRepo = EcosystemRepository(
+        prefs: prefs,
+        clock: () => DateTime(2026, 12, 6, 7, 30),
+      );
+      addTearDown(nextDayRepo.dispose);
+      expect(nextDayRepo.takenMedicinesCount, 0);
+      expect(nextDayRepo.medicines.every((m) => !m.taken), isTrue);
+      expect(nextDayRepo.checkedInToday, isFalse);
+      expect(nextDayRepo.lastDailyResetDate, '2026-12-06');
+
+      // Manual reset mid-day also works
+      nextDayRepo.toggleMedicineTaken(nextDayRepo.medicines.first.id);
+      expect(nextDayRepo.takenMedicinesCount, 1);
+      await nextDayRepo.resetDailyMedicinesNow();
+      expect(nextDayRepo.takenMedicinesCount, 0);
+    });
+
+    test('analyzes uploaded medical report with Gemini Interactions & persists routine',
+        () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+
+      final mockClient = MockClient((request) async {
+        expect(request.url.host, 'generativelanguage.googleapis.com');
+        expect(request.url.path, '/v1beta/interactions');
+        return http.Response(
+          jsonEncode({
+            'steps': [
+              {
+                'type': 'model_output',
+                'content': [
+                  {
+                    'type': 'text',
+                    'text': jsonEncode({
+                      'reportTitle': 'HbA1c & BP Checkup PDF',
+                      'clinicalSummary':
+                          'Mildly elevated fasting glucose; steady BP.',
+                      'workouts': [
+                        '20-minute morning walk after breakfast',
+                        '10-minute seated chair stretches',
+                      ],
+                      'foodGuidance': [
+                        'Prefer ragi or oats with steamed vegetables',
+                        'Avoid sugary tea and deep-fried snacks',
+                      ],
+                      'hydrationGoal':
+                          'Drink 8 small glasses of plain water between 7 AM and 7 PM.',
+                      'dailyHabits': [
+                        'Log fasting sugar once a week before breakfast',
+                      ],
+                      'cautionNote':
+                          'Continue prescribed Metformin & Amlodipine; stop walking if dizzy.',
+                    }),
+                  }
+                ],
+              }
+            ],
+          }),
+          200,
+        );
+      });
+
+      final aiService = MedicalReportAiService(httpClient: mockClient);
+      final repo = EcosystemRepository(
+        prefs: prefs,
+        medicalReportAiService: aiService,
+      );
+      addTearDown(repo.dispose);
+
+      final routine = await repo.analyzeMedicalReportAndPublishRoutine(
+        reportNotes: 'HbA1c 7.1%, BP 135/85',
+        fileName: 'lab_report.pdf',
+      );
+      expect(routine.generatedByAi, isTrue);
+      expect(routine.workouts.first, contains('morning walk'));
+      expect(routine.hydrationGoal, contains('8 small glasses'));
+
+      // Persists across restart
+      final restoredRepo = EcosystemRepository(prefs: prefs);
+      addTearDown(restoredRepo.dispose);
+      expect(restoredRepo.elderCareRoutine, isNotNull);
+      expect(
+        restoredRepo.elderCareRoutine!.reportTitle,
+        'HbA1c & BP Checkup PDF',
+      );
+    });
+
+    test('converts uploaded camera/gallery images and text files into PDF in-app',
+        () async {
+      // 1. Convert a valid 1x1 PNG image (e.g. photo scan) to PDF
+      final pngBytes = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      );
+      final convertedImage = await ReportPdfConverter.ensurePdf(
+        bytes: Uint8List.fromList(pngBytes),
+        fileName: 'lab_scan.png',
+      );
+      expect(convertedImage.wasConverted, isTrue);
+      expect(convertedImage.pdfFileName, 'lab_scan.pdf');
+      expect(
+        String.fromCharCodes(convertedImage.pdfBytes.take(5)),
+        '%PDF-',
+      );
+
+      // 2. Convert a plain text / custom file to PDF
+      final txtBytes = Uint8List.fromList(
+        utf8.encode('Blood sugar fasting 140 mg/dL. Walk daily 20 mins.'),
+      );
+      final convertedTxt = await ReportPdfConverter.ensurePdf(
+        bytes: txtBytes,
+        fileName: 'notes.csv',
+      );
+      expect(convertedTxt.wasConverted, isTrue);
+      expect(convertedTxt.pdfFileName, 'notes.pdf');
+      expect(
+        String.fromCharCodes(convertedTxt.pdfBytes.take(5)),
+        '%PDF-',
+      );
+
+      // 3. Pass an existing PDF straight through unchanged
+      final passThrough = await ReportPdfConverter.ensurePdf(
+        bytes: convertedImage.pdfBytes,
+        fileName: 'already.pdf',
+      );
+      expect(passThrough.wasConverted, isFalse);
+      expect(passThrough.pdfFileName, 'already.pdf');
+    });
+
+    test('auto-deletes Jose chat messages after 24 hours', () async {
+      final now = DateTime(2026, 12, 5, 12, 0);
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'jose_transcript_v1': jsonEncode([
+          JoseConversationMessage(
+            id: 'old_msg',
+            sender: JoseMessageSender.user,
+            text: 'Yesterday morning question',
+            timestamp: now.subtract(const Duration(hours: 25)),
+          ).toJson(),
+          JoseConversationMessage(
+            id: 'fresh_msg',
+            sender: JoseMessageSender.jose,
+            text: 'Recent answer 2 hours ago',
+            timestamp: now.subtract(const Duration(hours: 2)),
+          ).toJson(),
+        ]),
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final repo = EcosystemRepository(prefs: prefs);
+      addTearDown(repo.dispose);
+
+      var fakeClock = now;
+      final storage = JoseStorageService(
+        prefs: prefs,
+        clock: () => fakeClock,
+      );
+      final controller = JoseAssistantController(
+        repository: repo,
+        storage: storage,
+        audioIo: JoseAudioIoService(enablePlatformPlugins: false),
+        geminiLive: JoseGeminiLiveService(),
+        toolExecutor: JoseToolExecutor(
+          repository: repo,
+          launchService: const ExternalLaunchService(enableLaunch: false),
+        ),
+        enablePlatformPermissions: false,
+        enableLiveConnection: false,
+        clock: () => fakeClock,
+      );
+      addTearDown(controller.dispose);
+
+      await controller.initialize();
+      expect(controller.messages.length, 1);
+      expect(controller.messages.first.id, 'fresh_msg');
+
+      // Advance clock 23 hours later (fresh_msg is now 25h old -> auto-deleted)
+      fakeClock = now.add(const Duration(hours: 23));
+      controller.pruneExpiredMessages();
+      expect(controller.messages, isEmpty);
+    });
+
+    test('reads ONLY recommendations (no filename/title) in selected language via Jose',
+        () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final repo = EcosystemRepository(prefs: prefs);
+      addTearDown(repo.dispose);
+
+      await repo.analyzeMedicalReportAndPublishRoutine(
+        reportNotes: 'Fasting sugar 150, BP 140/90',
+        fileName: 'secret_lab_report_2026.pdf',
+      );
+      await repo.setLocaleCode('hi');
+
+      final hindiSpeech = MedicalReportAiService.buildRecommendationsOnlySpeech(
+        repo.elderCareRoutine!,
+        localeCode: 'hi',
+      );
+      expect(hindiSpeech, isNot(contains('secret_lab_report_2026.pdf')));
+      expect(hindiSpeech, contains('व्यायाम'));
+      expect(hindiSpeech, contains('भोजन'));
+      expect(hindiSpeech, contains('पानी'));
+
+      final controller = JoseAssistantController(
+        repository: repo,
+        storage: JoseStorageService(prefs: prefs),
+        audioIo: JoseAudioIoService(enablePlatformPlugins: false),
+        geminiLive: JoseGeminiLiveService(),
+        toolExecutor: JoseToolExecutor(
+          repository: repo,
+          launchService: const ExternalLaunchService(enableLaunch: false),
+        ),
+        enablePlatformPermissions: false,
+        enableLiveConnection: false,
+      );
+      addTearDown(controller.dispose);
+
+      final spokenByJose = await controller.readCareRoutineWithJose();
+      expect(spokenByJose, isNotNull);
+      expect(spokenByJose, isNot(contains('secret_lab_report_2026')));
+      expect(controller.settings.language, JoseLanguage.hindi);
+      expect(
+        controller.messages.any(
+          (m) =>
+              m.sender == JoseMessageSender.jose &&
+              m.text.contains('व्यायाम'),
+        ),
+        isTrue,
+      );
+    });
+
+    test('WakeWordMatcher and GoodbyePhraseMatcher match multilingual phrases and extract commands', () {
+      expect(WakeWordMatcher.matches('Hey Tom'), isTrue);
+      expect(WakeWordMatcher.matches('hey thomas check weather'), isTrue);
+      expect(WakeWordMatcher.matches('ഹേയ് ടോം'), isTrue);
+      expect(WakeWordMatcher.matches('हे टॉम'), isTrue);
+      expect(WakeWordMatcher.matches('ஹே டாம்'), isTrue);
+      expect(WakeWordMatcher.matches('good morning everyone'), isFalse);
+
+      expect(
+        WakeWordMatcher.extractTrailingCommand('Hey Tom, check my blood pressure'),
+        'check my blood pressure',
+      );
+      expect(WakeWordMatcher.extractTrailingCommand('Hey Tom'), isEmpty);
+
+      expect(GoodbyePhraseMatcher.matches('Goodbye'), isTrue);
+      expect(GoodbyePhraseMatcher.matches('Bye Tom, talk later'), isTrue);
+      expect(GoodbyePhraseMatcher.matches('good night'), isTrue);
+      expect(GoodbyePhraseMatcher.matches('अलविदा टॉम'), isTrue);
+      expect(GoodbyePhraseMatcher.matches('good morning Tom'), isFalse);
+    });
+
+    test('JoseAssistantController opens Tom on wake-word and returns Home on goodbye', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final repo = EcosystemRepository(startAuthenticated: true);
+      addTearDown(repo.dispose);
+
+      final wakeService = JoseWakeWordService(enablePlatformPlugins: false);
+      final controller = JoseAssistantController(
+        repository: repo,
+        storage: JoseStorageService(prefs: prefs),
+        audioIo: JoseAudioIoService(enablePlatformPlugins: false),
+        geminiLive: JoseGeminiLiveService(),
+        toolExecutor: JoseToolExecutor(
+          repository: repo,
+          launchService: const ExternalLaunchService(enableLaunch: false),
+        ),
+        wakeWordService: wakeService,
+        enablePlatformPermissions: false,
+        enableLiveConnection: false,
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+
+      expect(controller.handsFreeWakeEnabled, isTrue);
+      await controller.setHandsFreeWakeEnabled(false);
+      expect(controller.handsFreeWakeEnabled, isFalse);
+      await controller.setHandsFreeWakeEnabled(true);
+      expect(controller.handsFreeWakeEnabled, isTrue);
+
+      expect(repo.seniorSubRoute, SeniorSubRoute.home);
+      await controller.handleWakeWordDetected('check my medicines');
+      expect(repo.seniorSubRoute, SeniorSubRoute.joseAssistant);
+
+      controller.geminiLive.onInputTranscript?.call('Goodbye Tom');
+      controller.geminiLive.onTurnComplete?.call();
+      await Future<void>.delayed(const Duration(milliseconds: 2200));
+
+      expect(repo.seniorSubRoute, SeniorSubRoute.home);
+      expect(controller.phase, JoseAssistantPhase.standby);
     });
   });
 }

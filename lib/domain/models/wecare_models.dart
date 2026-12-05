@@ -436,6 +436,8 @@ class WeCareAccount {
     required this.wardLabel,
     required this.subtitle,
     this.approved = true,
+    this.passwordHash,
+    this.pinHash,
   });
 
   final String id;
@@ -445,6 +447,8 @@ class WeCareAccount {
   final String wardLabel;
   final String subtitle;
   final bool approved;
+  final String? passwordHash;
+  final String? pinHash;
 
   bool get isDesktopApp => role == AppRole.admin || role == AppRole.splitDemo;
 
@@ -454,6 +458,8 @@ class WeCareAccount {
     String? wardLabel,
     String? subtitle,
     bool? approved,
+    String? passwordHash,
+    String? pinHash,
   }) {
     return WeCareAccount(
       id: id,
@@ -463,6 +469,8 @@ class WeCareAccount {
       wardLabel: wardLabel ?? this.wardLabel,
       subtitle: subtitle ?? this.subtitle,
       approved: approved ?? this.approved,
+      passwordHash: passwordHash ?? this.passwordHash,
+      pinHash: pinHash ?? this.pinHash,
     );
   }
 
@@ -474,6 +482,8 @@ class WeCareAccount {
         'wardLabel': wardLabel,
         'subtitle': subtitle,
         'approved': approved,
+        if (passwordHash != null) 'passwordHash': passwordHash,
+        if (pinHash != null) 'pinHash': pinHash,
       };
 
   factory WeCareAccount.fromJson(Map<String, dynamic> json) {
@@ -490,6 +500,157 @@ class WeCareAccount {
       wardLabel: json['wardLabel'] as String? ?? 'Ward 12',
       subtitle: json['subtitle'] as String? ?? '',
       approved: json['approved'] as bool? ?? true,
+      passwordHash: json['passwordHash'] as String?,
+      pinHash: json['pinHash'] as String?,
+    );
+  }
+}
+
+/// Real-time local weather snapshot detected from device coordinates + Open-Meteo.
+class WeatherReport {
+  const WeatherReport({
+    required this.latitude,
+    required this.longitude,
+    required this.locationLabel,
+    required this.temperatureC,
+    required this.feelsLikeC,
+    required this.humidityPercent,
+    required this.windSpeedKmh,
+    required this.weatherCode,
+    required this.conditionLabel,
+    required this.seniorAdvice,
+    required this.isDay,
+    required this.fetchedAt,
+    this.tempMinC,
+    this.tempMaxC,
+    this.rainChancePercent,
+    this.isDeviceGpsLocation = true,
+  });
+
+  final double latitude;
+  final double longitude;
+  final String locationLabel;
+  final double temperatureC;
+  final double feelsLikeC;
+  final int humidityPercent;
+  final double windSpeedKmh;
+  final int weatherCode;
+  final String conditionLabel;
+  final String seniorAdvice;
+  final bool isDay;
+  final DateTime fetchedAt;
+  final double? tempMinC;
+  final double? tempMaxC;
+  final int? rainChancePercent;
+  final bool isDeviceGpsLocation;
+
+  String get temperatureRounded => '${temperatureC.round()}°C';
+
+  Map<String, dynamic> toJson() => {
+        'latitude': latitude,
+        'longitude': longitude,
+        'locationLabel': locationLabel,
+        'temperatureC': temperatureC,
+        'feelsLikeC': feelsLikeC,
+        'humidityPercent': humidityPercent,
+        'windSpeedKmh': windSpeedKmh,
+        'weatherCode': weatherCode,
+        'conditionLabel': conditionLabel,
+        'seniorAdvice': seniorAdvice,
+        'isDay': isDay,
+        'fetchedAt': fetchedAt.toIso8601String(),
+        if (tempMinC != null) 'tempMinC': tempMinC,
+        if (tempMaxC != null) 'tempMaxC': tempMaxC,
+        if (rainChancePercent != null) 'rainChancePercent': rainChancePercent,
+        'isDeviceGpsLocation': isDeviceGpsLocation,
+      };
+
+  factory WeatherReport.fromJson(Map<String, dynamic> json) {
+    return WeatherReport(
+      latitude: (json['latitude'] as num?)?.toDouble() ?? 12.9716,
+      longitude: (json['longitude'] as num?)?.toDouble() ?? 77.5946,
+      locationLabel: json['locationLabel'] as String? ?? 'Local Area',
+      temperatureC: (json['temperatureC'] as num?)?.toDouble() ?? 26.0,
+      feelsLikeC: (json['feelsLikeC'] as num?)?.toDouble() ?? 26.0,
+      humidityPercent: (json['humidityPercent'] as num?)?.toInt() ?? 55,
+      windSpeedKmh: (json['windSpeedKmh'] as num?)?.toDouble() ?? 8.0,
+      weatherCode: (json['weatherCode'] as num?)?.toInt() ?? 0,
+      conditionLabel: json['conditionLabel'] as String? ?? 'Clear sky',
+      seniorAdvice: json['seniorAdvice'] as String? ?? '',
+      isDay: json['isDay'] as bool? ?? true,
+      fetchedAt: DateTime.tryParse(json['fetchedAt'] as String? ?? '') ??
+          DateTime.now(),
+      tempMinC: (json['tempMinC'] as num?)?.toDouble(),
+      tempMaxC: (json['tempMaxC'] as num?)?.toDouble(),
+      rainChancePercent: (json['rainChancePercent'] as num?)?.toInt(),
+      isDeviceGpsLocation: json['isDeviceGpsLocation'] as bool? ?? true,
+    );
+  }
+}
+
+/// AI-generated daily workout, nutrition, hydration, and habit routine
+/// produced from an uploaded elder medical report.
+class ElderCareRoutine {
+  const ElderCareRoutine({
+    required this.reportTitle,
+    required this.clinicalSummary,
+    required this.workouts,
+    required this.foodGuidance,
+    required this.hydrationGoal,
+    required this.dailyHabits,
+    required this.cautionNote,
+    required this.generatedAt,
+    required this.uploadedBy,
+    this.generatedByAi = true,
+  });
+
+  final String reportTitle;
+  final String clinicalSummary;
+  final List<String> workouts;
+  final List<String> foodGuidance;
+  final String hydrationGoal;
+  final List<String> dailyHabits;
+  final String cautionNote;
+  final DateTime generatedAt;
+  final String uploadedBy;
+  final bool generatedByAi;
+
+  Map<String, dynamic> toJson() => {
+        'reportTitle': reportTitle,
+        'clinicalSummary': clinicalSummary,
+        'workouts': workouts,
+        'foodGuidance': foodGuidance,
+        'hydrationGoal': hydrationGoal,
+        'dailyHabits': dailyHabits,
+        'cautionNote': cautionNote,
+        'generatedAt': generatedAt.toIso8601String(),
+        'uploadedBy': uploadedBy,
+        'generatedByAi': generatedByAi,
+      };
+
+  factory ElderCareRoutine.fromJson(Map<String, dynamic> json) {
+    List<String> stringList(String key) {
+      final raw = json[key] as List<dynamic>? ?? const [];
+      return raw
+          .map((e) => e.toString().trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+    }
+
+    return ElderCareRoutine(
+      reportTitle: json['reportTitle'] as String? ?? 'Medical Report Routine',
+      clinicalSummary: json['clinicalSummary'] as String? ?? '',
+      workouts: stringList('workouts'),
+      foodGuidance: stringList('foodGuidance'),
+      hydrationGoal: json['hydrationGoal'] as String? ??
+          '6–8 small glasses of water spaced through the day.',
+      dailyHabits: stringList('dailyHabits'),
+      cautionNote: json['cautionNote'] as String? ??
+          'Follow your doctor\'s primary prescription and stop any exercise if dizzy.',
+      generatedAt: DateTime.tryParse(json['generatedAt'] as String? ?? '') ??
+          DateTime.now(),
+      uploadedBy: json['uploadedBy'] as String? ?? 'Family Caregiver',
+      generatedByAi: json['generatedByAi'] as bool? ?? true,
     );
   }
 }

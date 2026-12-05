@@ -1,12 +1,16 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wecare/data/repositories/ecosystem_repository.dart';
 import 'package:wecare/data/services/alarm_ringer_service.dart';
 import 'package:wecare/data/services/external_launch_service.dart';
 import 'package:wecare/data/services/local_medicine_notification_service.dart';
 import 'package:wecare/data/services/voice_speech_service.dart';
+import 'package:wecare/data/services/weather_service.dart';
 import 'package:wecare/domain/models/wecare_models.dart';
 import 'package:wecare/main.dart';
 
@@ -244,6 +248,15 @@ void main() {
     await tester.tap(find.text('Create Account'));
     await tester.pumpAndSettle();
 
+    await tester.enterText(find.byType(TextField).at(0), 'Aarav Sharma');
+    await tester.enterText(
+      find.byType(TextField).at(1),
+      'aarav.volunteer@ward12rwa.org',
+    );
+    await tester.enterText(find.byType(TextField).at(2), 'ward12pass');
+    await tester.enterText(find.byType(TextField).at(3), 'ward12pass');
+    await tester.pumpAndSettle();
+
     await tester.ensureVisible(
       find.text('Volunteer Field Badge (Pending Ward 12 KYC)'),
     );
@@ -320,19 +333,19 @@ void main() {
     // Old listening bar is removed; circular trigger button is present
     expect(find.textContaining('Listening hands-free'), findsNothing);
     expect(
-      find.bySemanticsLabel('Talk to Jose, open voice assistant and chat'),
+      find.bySemanticsLabel('Talk to Tom, open voice assistant and chat'),
       findsOneWidget,
     );
 
     await tester.tap(
-      find.bySemanticsLabel('Talk to Jose, open voice assistant and chat'),
+      find.bySemanticsLabel('Talk to Tom, open voice assistant and chat'),
     );
     await tester.pumpAndSettle();
 
     expect(repo.seniorSubRoute, SeniorSubRoute.joseAssistant);
-    expect(find.text('Jose'), findsOneWidget);
+    expect(find.text('Tom'), findsOneWidget);
     expect(
-      find.text('Tap the circle above to talk with Jose'),
+      find.text('Tap the circle above to talk with Tom'),
       findsOneWidget,
     );
 
@@ -364,7 +377,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.tap(
-      find.bySemanticsLabel('Talk to Jose, open voice assistant and chat'),
+      find.bySemanticsLabel('Talk to Tom, open voice assistant and chat'),
     );
     await tester.pumpAndSettle();
 
@@ -598,5 +611,257 @@ void main() {
       repo.medicines.any((m) => m.name == 'Atorvastatin 10mg'),
       isFalse,
     );
+  });
+
+  testWidgets(
+      'Family login validation, password verification & auth screen accessibility',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final repo = EcosystemRepository();
+    addTearDown(repo.dispose);
+
+    await tester.pumpWidget(_buildTestApp(repo));
+    await tester.pumpAndSettle();
+
+    // Open Family Member Account login screen
+    await tester.tap(find.text('Family Member Account'));
+    await tester.pumpAndSettle();
+
+    // Automated accessibility audit on RoleAuthScreen
+    final handle = tester.ensureSemantics();
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(textContrastGuideline));
+    handle.dispose();
+
+    // Submitting wrong password displays clear error banner and stays signed out
+    await tester.enterText(find.byType(TextField).at(1), 'wrong123');
+    await tester.ensureVisible(find.text('Sign In to Family Mobile App'));
+    await tester.tap(find.text('Sign In to Family Mobile App'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Incorrect password'), findsOneWidget);
+    expect(repo.authStage, AuthEntryStage.familyAuth);
+
+    // Valid seeded password ('wecare123') authenticates cleanly
+    await tester.enterText(find.byType(TextField).at(1), 'wecare123');
+    await tester.tap(find.text('Sign In to Family Mobile App'));
+    await tester.pumpAndSettle();
+    expect(repo.authStage, AuthEntryStage.authenticated);
+    expect(repo.activeRole, AppRole.child);
+    expect(find.text('+ Add / Update Medicine Remotely'), findsOneWidget);
+  });
+
+  testWidgets('Senior OTP & PIN verification + SeniorAuthScreen accessibility',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final repo = EcosystemRepository();
+    addTearDown(repo.dispose);
+
+    await tester.pumpWidget(_buildTestApp(repo));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('I Am a Senior Citizen'));
+    await tester.pumpAndSettle();
+
+    // Automated accessibility audit on SeniorAuthScreen
+    final handle = tester.ensureSemantics();
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(textContrastGuideline));
+    handle.dispose();
+
+    // Switch to 4-Digit Quick PIN and verify rejection of wrong PIN + acceptance of demo PIN
+    await tester.ensureVisible(find.text('4-Digit Quick PIN'));
+    await tester.tap(find.text('4-Digit Quick PIN'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).at(1), '0000');
+    await tester.ensureVisible(find.text('Verify PIN & Enter Home'));
+    await tester.tap(find.text('Verify PIN & Enter Home'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Incorrect 4-digit PIN'), findsOneWidget);
+    expect(repo.authStage, AuthEntryStage.seniorAuth);
+
+    await tester.enterText(find.byType(TextField).at(1), '1234');
+    await tester.tap(find.text('Verify PIN & Enter Home'));
+    await tester.pumpAndSettle();
+    expect(repo.authStage, AuthEntryStage.authenticated);
+    expect(repo.activeRole, AppRole.senior);
+    expect(find.text('NEED HELP NOW'), findsOneWidget);
+  });
+
+  testWidgets(
+      'Senior home shows detected location weather & Ask Jose assesses it',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final mockClient = MockClient((request) async {
+      if (request.url.host == 'api.open-meteo.com') {
+        return http.Response(
+          jsonEncode({
+            'current': {
+              'temperature_2m': 27.0,
+              'relative_humidity_2m': 60,
+              'apparent_temperature': 28.0,
+              'is_day': 1,
+              'weather_code': 0,
+              'wind_speed_10m': 9.0,
+            },
+            'daily': {
+              'temperature_2m_max': [30.0],
+              'temperature_2m_min': [21.0],
+              'precipitation_probability_max': [10],
+            },
+          }),
+          200,
+        );
+      }
+      return http.Response(
+        jsonEncode({'locality': 'Green Park', 'city': 'Bengaluru'}),
+        200,
+      );
+    });
+
+    final weatherService = WeatherService(
+      httpClient: mockClient,
+      locationResolverOverride: () async => const ResolvedCoordinates(
+        latitude: 12.9716,
+        longitude: 77.5946,
+        isDeviceGps: true,
+      ),
+    );
+    final repo = EcosystemRepository(
+      startAuthenticated: true,
+      weatherService: weatherService,
+    );
+    addTearDown(repo.dispose);
+    await repo.refreshWeather();
+
+    await tester.pumpWidget(_buildTestApp(repo));
+    await tester.pumpAndSettle();
+
+    expect(find.text('27°C • Clear sky'), findsOneWidget);
+    expect(find.textContaining('Green Park, Bengaluru (GPS)'), findsOneWidget);
+
+    final handle = tester.ensureSemantics();
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(textContrastGuideline));
+    handle.dispose();
+
+    await tester.ensureVisible(find.text('Ask Tom'));
+    await tester.tap(find.text('Ask Tom'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Green Park, Bengaluru'), findsWidgets);
+    expect(find.textContaining('Comfortable weather'), findsWidgets);
+  });
+
+  testWidgets(
+      'Family uploads medical report and Elder section displays AI workout, food & water routine',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1280, 1400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final repo = EcosystemRepository(startAuthenticated: true);
+    addTearDown(repo.dispose);
+
+    await tester.pumpWidget(_buildTestApp(repo));
+    await tester.pumpAndSettle();
+
+    // Go to Family Member section
+    await tester.tap(find.text('Family (Mobile)'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Upload Medical Report (AI)'));
+    await tester.tap(find.text('Upload Medical Report (AI)'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Camera'), findsOneWidget);
+    expect(find.text('Photos'), findsOneWidget);
+    expect(find.text('Any File'), findsOneWidget);
+
+    await tester.enterText(
+      find.byType(TextField).first,
+      'Fasting sugar 155 mg/dL, mild knee stiffness, BP 140/90',
+    );
+    await tester.tap(find.text('Analyze Report & Publish to Elder'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Published on Elder Screen:'), findsOneWidget);
+
+    // Switch back to Senior (Mobile) -> Routine appears on Elder home screen
+    await tester.ensureVisible(find.text('Senior (Mobile)'));
+    await tester.tap(find.text('Senior (Mobile)'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Daily Health Routine (From Family)'), findsOneWidget);
+    expect(find.text('Gentle Workout & Movement'), findsOneWidget);
+    expect(find.text('Food & Nutrition'), findsOneWidget);
+    expect(find.text('Water & Hydration'), findsOneWidget);
+    expect(find.text('Read with Tom'), findsOneWidget);
+
+    final handle = tester.ensureSemantics();
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(textContrastGuideline));
+    handle.dispose();
+
+    // Tapping 'Read with Jose' opens Jose chat with recommendations (no file/title)
+    await tester.ensureVisible(find.text('Read with Tom'));
+    await tester.tap(find.text('Read with Tom'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Chat history auto-deletes after 24 hours'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Workout and movement'), findsWidgets);
+  });
+
+  testWidgets('Senior Home shows Hands-Free Hey Tom status pill and toggles cleanly',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1280, 1400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final repo = EcosystemRepository(startAuthenticated: true);
+    addTearDown(repo.dispose);
+
+    await tester.pumpWidget(_buildTestApp(repo));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Hands-Free: Say "Hey Tom"'), findsWidgets);
+
+    final handle = tester.ensureSemantics();
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(textContrastGuideline));
+    handle.dispose();
+
+    await tester.ensureVisible(find.text('Hands-Free: Say "Hey Tom"').first);
+    await tester.tap(find.text('Hands-Free: Say "Hey Tom"').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Hands-Free Paused — Tap to Resume'), findsWidgets);
+
+    await tester.tap(find.text('Hands-Free Paused — Tap to Resume').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Hands-Free: Say "Hey Tom"'), findsWidgets);
   });
 }

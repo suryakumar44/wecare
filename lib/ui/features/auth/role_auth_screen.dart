@@ -5,7 +5,7 @@ import 'package:wecare/domain/models/wecare_models.dart';
 import 'package:wecare/ui/core/wecare_theme.dart';
 import 'package:wecare/ui/core/wecare_widgets.dart';
 
-/// Unified Sign In & Create Account flow for:
+/// Validated Sign In & Create Account flow for:
 /// - Family Member Account (Mobile App)
 /// - Combined Admin Account (Volunteer + Ward RWA Desktop App)
 class RoleAuthScreen extends StatefulWidget {
@@ -27,10 +27,15 @@ class RoleAuthScreen extends StatefulWidget {
 class _RoleAuthScreenState extends State<RoleAuthScreen> {
   bool _isCreateMode = false;
   bool _requireVolunteerKyc = false;
+  bool _obscurePassword = true;
+  bool _obscureConfirmPassword = true;
+  bool _isSubmitting = false;
+  String? _errorMessage;
 
   final TextEditingController _nameCtrl = TextEditingController();
   final TextEditingController _emailOrPhoneCtrl = TextEditingController();
   final TextEditingController _passwordCtrl = TextEditingController();
+  final TextEditingController _confirmPasswordCtrl = TextEditingController();
   final TextEditingController _wardAddressCtrl = TextEditingController(
     text: 'Indiranagar Ward 12, Green Park',
   );
@@ -43,13 +48,66 @@ class _RoleAuthScreenState extends State<RoleAuthScreen> {
   @override
   void initState() {
     super.initState();
+    _prefillSignInDefaults();
+  }
+
+  void _prefillSignInDefaults() {
     if (_isAdmin) {
-      _nameCtrl.text = 'Suresh Nair & Aarav Sharma';
+      _nameCtrl.clear();
       _emailOrPhoneCtrl.text = 'admin@ward12rwa.org';
     } else {
-      _nameCtrl.text = 'Surya';
+      _nameCtrl.clear();
       _emailOrPhoneCtrl.text = '+91 6238025057';
     }
+  }
+
+  void _switchMode(bool createMode) {
+    if (_isCreateMode == createMode) return;
+    setState(() {
+      _isCreateMode = createMode;
+      _errorMessage = null;
+      _passwordCtrl.clear();
+      _confirmPasswordCtrl.clear();
+      if (createMode) {
+        _nameCtrl.clear();
+        _emailOrPhoneCtrl.clear();
+      } else {
+        _prefillSignInDefaults();
+      }
+    });
+  }
+
+  Future<void> _submit() async {
+    setState(() {
+      _isSubmitting = true;
+      _errorMessage = null;
+    });
+
+    final String? error;
+    if (_isCreateMode) {
+      error = await widget.repository.registerAccount(
+        fullName: _nameCtrl.text,
+        role: widget.initialRole,
+        contact: _emailOrPhoneCtrl.text,
+        wardLabel: _wardAddressCtrl.text,
+        password: _passwordCtrl.text,
+        confirmPassword: _confirmPasswordCtrl.text,
+        volunteerPendingKyc: _isAdmin && _requireVolunteerKyc,
+        kycSummary: _kycSummaryCtrl.text,
+      );
+    } else {
+      error = await widget.repository.signInWithCredentials(
+        role: widget.initialRole,
+        identifier: _emailOrPhoneCtrl.text,
+        password: _passwordCtrl.text,
+      );
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _isSubmitting = false;
+      _errorMessage = error;
+    });
   }
 
   @override
@@ -57,6 +115,7 @@ class _RoleAuthScreenState extends State<RoleAuthScreen> {
     _nameCtrl.dispose();
     _emailOrPhoneCtrl.dispose();
     _passwordCtrl.dispose();
+    _confirmPasswordCtrl.dispose();
     _wardAddressCtrl.dispose();
     _kycSummaryCtrl.dispose();
     super.dispose();
@@ -65,6 +124,11 @@ class _RoleAuthScreenState extends State<RoleAuthScreen> {
   @override
   Widget build(BuildContext context) {
     final roleAccounts = widget.repository.accountsForRole(widget.initialRole);
+    final accentColor =
+        _isAdmin ? WeCareColors.terracottaDark : WeCareColors.calmIndigo;
+    final cardDecoration = _isAdmin
+        ? WeCareDecorations.coralCard()
+        : WeCareDecorations.cobaltCard();
 
     return Scaffold(
       backgroundColor: WeCareColors.warmIvory,
@@ -91,15 +155,13 @@ class _RoleAuthScreenState extends State<RoleAuthScreen> {
                       alignment: Alignment.centerLeft,
                       child: Chip(
                         backgroundColor: _isAdmin
-                            ? WeCareColors.indigoSoftBg
-                            : WeCareColors.sageSoftBg,
+                            ? WeCareColors.terracottaSoftBg
+                            : WeCareColors.indigoSoftBg,
                         avatar: Icon(
                           _isAdmin
                               ? Icons.desktop_windows_rounded
                               : Icons.smartphone_rounded,
-                          color: _isAdmin
-                              ? WeCareColors.calmIndigo
-                              : WeCareColors.deepSageAccessible,
+                          color: accentColor,
                         ),
                         label: Text(
                           _isAdmin
@@ -108,101 +170,175 @@ class _RoleAuthScreenState extends State<RoleAuthScreen> {
                           style: TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w700,
-                            color: _isAdmin
-                                ? WeCareColors.calmIndigo
-                                : WeCareColors.deepSageAccessible,
+                            color: accentColor,
                           ),
                         ),
                       ),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 14),
 
+                    // Sign In / Create Account Switcher
                     Wrap(
                       spacing: 10,
                       runSpacing: 10,
                       children: [
-                        ElevatedButton(
-                          onPressed: () => setState(() => _isCreateMode = false),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: !_isCreateMode
-                                ? WeCareColors.calmIndigo
-                                : WeCareColors.cardWhite,
-                            foregroundColor: !_isCreateMode
-                                ? Colors.white
-                                : WeCareColors.charcoalInk,
-                            side: const BorderSide(
-                              color: WeCareColors.calmIndigo,
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 56),
+                          child: ElevatedButton(
+                            onPressed: () => _switchMode(false),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: !_isCreateMode
+                                  ? accentColor
+                                  : WeCareColors.cardWhite,
+                              foregroundColor: !_isCreateMode
+                                  ? Colors.white
+                                  : WeCareColors.charcoalInk,
+                              side: BorderSide(color: accentColor, width: 1.5),
                             ),
+                            child: const Text('Sign In'),
                           ),
-                          child: const Text('Sign In'),
                         ),
-                        ElevatedButton(
-                          onPressed: () => setState(() => _isCreateMode = true),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: _isCreateMode
-                                ? WeCareColors.calmIndigo
-                                : WeCareColors.cardWhite,
-                            foregroundColor: _isCreateMode
-                                ? Colors.white
-                                : WeCareColors.charcoalInk,
-                            side: const BorderSide(
-                              color: WeCareColors.calmIndigo,
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 56),
+                          child: ElevatedButton(
+                            onPressed: () => _switchMode(true),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: _isCreateMode
+                                  ? accentColor
+                                  : WeCareColors.cardWhite,
+                              foregroundColor: _isCreateMode
+                                  ? Colors.white
+                                  : WeCareColors.charcoalInk,
+                              side: BorderSide(color: accentColor, width: 1.5),
                             ),
+                            child: const Text('Create Account'),
                           ),
-                          child: const Text('Create Account'),
                         ),
                       ],
                     ),
                     const SizedBox(height: 16),
 
+                    // Credential Form Card
                     Container(
                       padding: const EdgeInsets.all(20),
-                      decoration: WeCareDecorations.calmCard(),
+                      decoration: cardDecoration,
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
+                          Text(
+                            _isCreateMode
+                                ? (_isAdmin
+                                    ? 'Register New Admin / Volunteer Account'
+                                    : 'Register New Family Caregiver')
+                                : (_isAdmin
+                                    ? 'Sign In to Admin Portal'
+                                    : 'Sign In to Family Caregiver App'),
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            _isCreateMode
+                                ? 'Create a password-protected account for your ward or family.'
+                                : 'Enter your registered contact and password (seeded demo password: wecare123).',
+                            style: const TextStyle(
+                              fontSize: 15,
+                              color: WeCareColors.inkMuted,
+                            ),
+                          ),
+                          const SizedBox(height: 16),
                           if (_isCreateMode) ...[
                             TextField(
                               controller: _nameCtrl,
+                              textCapitalization: TextCapitalization.words,
                               style: const TextStyle(fontSize: 18),
                               decoration: const InputDecoration(
                                 labelText: 'Full Name',
+                                hintText: 'e.g. Meera Nair',
+                                prefixIcon: Icon(Icons.person_outline_rounded),
                               ),
                             ),
                             const SizedBox(height: 12),
                           ],
                           TextField(
                             controller: _emailOrPhoneCtrl,
+                            keyboardType: TextInputType.emailAddress,
                             style: const TextStyle(fontSize: 18),
                             decoration: InputDecoration(
                               labelText: _isAdmin
                                   ? 'Ward Admin / Volunteer Email'
                                   : 'Email or Mobile Number',
+                              hintText: _isAdmin
+                                  ? 'name@ward12rwa.org or 10-digit mobile'
+                                  : 'you@example.com or +91 98XXXXXXXX',
+                              prefixIcon:
+                                  const Icon(Icons.alternate_email_rounded),
                             ),
                           ),
                           const SizedBox(height: 12),
                           TextField(
                             controller: _passwordCtrl,
-                            obscureText: true,
+                            obscureText: _obscurePassword,
                             style: const TextStyle(fontSize: 18),
                             decoration: InputDecoration(
                               labelText: _isCreateMode
-                                  ? 'Create Password (Optional for Demo)'
-                                  : 'Password / Passcode (Optional in Demo)',
+                                  ? 'Create Password (min. 6 characters)'
+                                  : 'Password',
+                              prefixIcon:
+                                  const Icon(Icons.lock_outline_rounded),
+                              suffixIcon: IconButton(
+                                onPressed: () => setState(
+                                  () => _obscurePassword = !_obscurePassword,
+                                ),
+                                tooltip: _obscurePassword
+                                    ? 'Show password'
+                                    : 'Hide password',
+                                icon: Icon(
+                                  _obscurePassword
+                                      ? Icons.visibility_rounded
+                                      : Icons.visibility_off_rounded,
+                                ),
+                              ),
                             ),
                           ),
-                          const SizedBox(height: 12),
                           if (_isCreateMode) ...[
+                            const SizedBox(height: 12),
+                            TextField(
+                              controller: _confirmPasswordCtrl,
+                              obscureText: _obscureConfirmPassword,
+                              style: const TextStyle(fontSize: 18),
+                              decoration: InputDecoration(
+                                labelText: 'Confirm Password',
+                                prefixIcon:
+                                    const Icon(Icons.lock_reset_rounded),
+                                suffixIcon: IconButton(
+                                  onPressed: () => setState(
+                                    () => _obscureConfirmPassword =
+                                        !_obscureConfirmPassword,
+                                  ),
+                                  tooltip: _obscureConfirmPassword
+                                      ? 'Show confirm password'
+                                      : 'Hide confirm password',
+                                  icon: Icon(
+                                    _obscureConfirmPassword
+                                        ? Icons.visibility_rounded
+                                        : Icons.visibility_off_rounded,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
                             TextField(
                               controller: _wardAddressCtrl,
                               style: const TextStyle(fontSize: 18),
                               decoration: const InputDecoration(
                                 labelText: 'Ward / Colony / City',
+                                prefixIcon:
+                                    Icon(Icons.location_on_outlined),
                               ),
                             ),
-                            const SizedBox(height: 12),
                           ],
                           if (_isAdmin && _isCreateMode) ...[
+                            const SizedBox(height: 8),
                             SwitchListTile(
                               value: _requireVolunteerKyc,
                               onChanged: (v) =>
@@ -225,62 +361,91 @@ class _RoleAuthScreenState extends State<RoleAuthScreen> {
                                 style: const TextStyle(fontSize: 18),
                                 decoration: const InputDecoration(
                                   labelText: 'ID & Police Clearance Status',
+                                  prefixIcon: Icon(Icons.badge_outlined),
                                 ),
                               ),
-                              const SizedBox(height: 12),
+                              const SizedBox(height: 8),
                             ],
                           ],
-                          ElevatedButton.icon(
-                            onPressed: () async {
-                              if (_isAdmin &&
-                                  _isCreateMode &&
-                                  _requireVolunteerKyc) {
-                                await widget.repository.registerVolunteerWithKyc(
-                                  name: _nameCtrl.text,
-                                  addressLabel: _wardAddressCtrl.text,
-                                  verificationSummary: _kycSummaryCtrl.text,
-                                );
-                              } else if (_isCreateMode) {
-                                await widget.repository.createAccount(
-                                  fullName: _nameCtrl.text,
-                                  role: widget.initialRole,
-                                  contact: _emailOrPhoneCtrl.text,
-                                  wardLabel: _wardAddressCtrl.text,
-                                  password: _passwordCtrl.text,
-                                );
-                              } else {
-                                await widget.repository.signInRole(
-                                  role: widget.initialRole,
-                                  email: _emailOrPhoneCtrl.text,
-                                  password: _passwordCtrl.text,
-                                );
-                              }
-                            },
-                            icon: Icon(
-                              _isCreateMode
-                                  ? Icons.person_add_rounded
-                                  : Icons.login_rounded,
+                          if (_errorMessage != null) ...[
+                            const SizedBox(height: 14),
+                            Semantics(
+                              liveRegion: true,
+                              child: Container(
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: WeCareColors.sosSoftBg,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: WeCareColors.sosCrimsonDark,
+                                    width: 1.5,
+                                  ),
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Icon(
+                                      Icons.error_outline_rounded,
+                                      color: WeCareColors.sosCrimsonDark,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        _errorMessage!,
+                                        style: const TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w700,
+                                          color: WeCareColors.sosCrimsonDark,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
+                          ],
+                          const SizedBox(height: 16),
+                          ElevatedButton.icon(
+                            onPressed: _isSubmitting ? null : _submit,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: accentColor,
+                            ),
+                            icon: _isSubmitting
+                                ? const SizedBox(
+                                    width: 22,
+                                    height: 22,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.5,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : Icon(
+                                    _isCreateMode
+                                        ? Icons.person_add_rounded
+                                        : Icons.login_rounded,
+                                  ),
                             label: Text(
-                              _isCreateMode
-                                  ? (_isAdmin
-                                      ? 'Create Admin Account & Open Desktop'
-                                      : 'Create Family Account & Open App')
-                                  : (_isAdmin
-                                      ? 'Sign In to Desktop Admin'
-                                      : 'Sign In to Family Mobile App'),
+                              _isSubmitting
+                                  ? 'Verifying...'
+                                  : _isCreateMode
+                                      ? (_isAdmin
+                                          ? 'Create Admin Account & Open Desktop'
+                                          : 'Create Family Account & Open App')
+                                      : (_isAdmin
+                                          ? 'Sign In to Desktop Admin'
+                                          : 'Sign In to Family Mobile App'),
                             ),
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 20),
 
                     if (roleAccounts.isNotEmpty) ...[
                       Semantics(
                         header: true,
                         child: Text(
-                          'Ready Accounts (${_isAdmin ? "Desktop Admin" : "Mobile Family"})',
+                          'Quick Demo Sign-In (${_isAdmin ? "Desktop Admin" : "Mobile Family"})',
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                       ),

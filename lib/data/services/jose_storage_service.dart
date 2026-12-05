@@ -4,15 +4,33 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../domain/models/jose_models.dart';
 
 /// Persists Jose's settings, reminders, voice notes, and conversation memory locally.
+/// Chat box transcript history automatically expires after 24 hours.
 class JoseStorageService {
-  JoseStorageService({SharedPreferences? prefs}) : _prefs = prefs;
+  JoseStorageService({
+    SharedPreferences? prefs,
+    DateTime Function()? clock,
+  })  : _prefs = prefs,
+        _clock = clock ?? DateTime.now;
 
   static const _keySettings = 'jose_settings_v1';
   static const _keyReminders = 'jose_reminders_v1';
   static const _keyTranscript = 'jose_transcript_v1';
   static const _keyMemorySummary = 'jose_memory_summary_v1';
+  static const Duration chatHistoryRetention = Duration(hours: 24);
 
   SharedPreferences? _prefs;
+  final DateTime Function() _clock;
+
+  /// Filters out chat messages older than [chatHistoryRetention] (24 hours).
+  List<JoseConversationMessage> filterFreshTranscript(
+    List<JoseConversationMessage> messages, {
+    DateTime? now,
+  }) {
+    final current = now ?? _clock();
+    return messages
+        .where((m) => current.difference(m.timestamp) < chatHistoryRetention)
+        .toList();
+  }
 
   Future<void> init() async {
     _prefs ??= await SharedPreferences.getInstance();
@@ -23,12 +41,7 @@ class JoseStorageService {
     if (prefs == null) return const JoseSettings();
     final raw = prefs.getString(_keySettings);
     if (raw == null || raw.isEmpty) return const JoseSettings();
-    final loaded =
-        JoseSettings.fromJson(jsonDecode(raw) as Map<String, dynamic>);
-    if (loaded.geminiApiKey.trim().isEmpty) {
-      return loaded.copyWith(geminiApiKey: JoseConstants.defaultGeminiApiKey);
-    }
-    return loaded;
+    return JoseSettings.fromJson(jsonDecode(raw) as Map<String, dynamic>);
   }
 
   Future<void> saveSettings(JoseSettings settings) async {
@@ -59,15 +72,20 @@ class JoseStorageService {
     final raw = prefs.getString(_keyTranscript);
     if (raw == null || raw.isEmpty) return [];
     final list = jsonDecode(raw) as List<dynamic>;
-    return list
+    final parsed = list
         .map((e) => JoseConversationMessage.fromJson(e as Map<String, dynamic>))
         .toList();
+    final fresh = filterFreshTranscript(parsed);
+    if (fresh.length != parsed.length) {
+      saveTranscript(fresh);
+    }
+    return fresh;
   }
 
   Future<void> saveTranscript(List<JoseConversationMessage> messages) async {
-    final trimmed = messages.length > 120
-        ? messages.sublist(messages.length - 120)
-        : messages;
+    final fresh = filterFreshTranscript(messages);
+    final trimmed =
+        fresh.length > 120 ? fresh.sublist(fresh.length - 120) : fresh;
     await _prefs?.setString(
       _keyTranscript,
       jsonEncode(trimmed.map((e) => e.toJson()).toList()),
