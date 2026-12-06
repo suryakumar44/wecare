@@ -164,6 +164,7 @@ class JoseAssistantController extends ChangeNotifier {
             onStatusChanged: () {
               if (!_disposed) notifyListeners();
             },
+            apiKey: effectiveApiKey,
           ),
         );
       }
@@ -292,8 +293,10 @@ class JoseAssistantController extends ChangeNotifier {
 
     geminiLive.onAudioOutput = (pcmBytes) async {
       if (_disposed) return;
-      _phase = JoseAssistantPhase.joseSpeaking;
-      notifyListeners();
+      if (_phase != JoseAssistantPhase.joseSpeaking) {
+        _phase = JoseAssistantPhase.joseSpeaking;
+        notifyListeners();
+      }
       await audioIo.enqueueOutputAudio(pcmBytes);
     };
 
@@ -322,6 +325,7 @@ class JoseAssistantController extends ChangeNotifier {
 
     geminiLive.onTurnComplete = () {
       if (_disposed) return;
+      audioIo.flushPlaybackBuffer();
       _commitDraftTranscripts();
       if (_pendingGoodbyeShutdown) {
         _scheduleGoodbyeStandby(delay: const Duration(milliseconds: 1400));
@@ -562,7 +566,7 @@ class JoseAssistantController extends ChangeNotifier {
     _goodbyeTimer = null;
     _commitDraftTranscripts();
     await audioIo.stopCapture();
-    await audioIo.interruptPlayback();
+    await audioIo.interruptPlayback(reinitPlayer: false);
     await geminiLive.disconnect();
     _phase = JoseAssistantPhase.standby;
     _syncWakeWordStandbyState();

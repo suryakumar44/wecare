@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:record/record.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa_onnx;
@@ -79,43 +81,53 @@ class GoodbyePhraseMatcher {
   }
 }
 
-/// Continuous on-device Sherpa-ONNX streaming wake-word detector for "Hey Tom"
-/// on the Home screen.
+/// Continuous hybrid wake-word detector for "Hey Tom" on the Home screen.
 ///
-/// Uses a single low-power 16kHz PCM audio stream fed into an offline Zipformer
-/// [sherpa_onnx.OnlineRecognizer] (`greedy_search`) paired with
-/// [WakeWordMatcher], avoiding Android's 5-second `SpeechRecognizer` cycling and
-/// catching natural accented speech cleanly before handing off to Gemini Live.
+/// Stage 1: Uses on-device Silero VAD (`silero_vad.onnx`) over a single
+/// continuous `16 kHz` PCM stream—zero Android `SpeechRecognizer` mic cycling
+/// and zero network traffic during silence.
+///
+/// Stage 2: Runs an instant offline check with the bundled Zipformer ASR on
+/// normalized isolated speech, and falls back to `gemini-2.5-flash-lite` audio
+/// verification so accented, soft, noisy, or Malayalam/Hindi/Tamil "Hey Tom"
+/// wake calls are detected accurately before handing off to Gemini Live.
 class JoseWakeWordService {
-  JoseWakeWordService({bool enablePlatformPlugins = true})
-      : _enablePlatformPlugins = enablePlatformPlugins;
+  JoseWakeWordService({
+    bool enablePlatformPlugins = true,
+    http.Client? httpClient,
+  })  : _enablePlatformPlugins = enablePlatformPlugins,
+        _httpClient = httpClient ?? http.Client();
 
   final bool _enablePlatformPlugins;
+  final http.Client _httpClient;
 
   AudioRecorder? _recorder;
   StreamSubscription<Uint8List>? _micSub;
+  sherpa_onnx.VoiceActivityDetector? _vad;
   sherpa_onnx.OnlineRecognizer? _recognizer;
-  sherpa_onnx.OnlineStream? _stream;
+
+  final List<double> _vadSampleBuffer = <double>[];
 
   bool _bindingsInitialized = false;
   bool _modelLoaded = false;
   bool _shouldStayActive = false;
   bool _isStreaming = false;
   bool _handlingTrigger = false;
+  bool _inFlightVerify = false;
   bool _permissionGranted = false;
   int? _carryByte;
   int _chunkCount = 0;
   double _windowPeak = 0.0;
-  String _lastHeardText = '';
-  String _pendingWakeTranscript = '';
-  Timer? _wakeDispatchTimer;
+  String _apiKey = '';
 
   void Function(String trailingCommand)? _onWakeDetected;
   void Function(String partialTranscript)? _onHeardTranscript;
   VoidCallback? _onStatusChanged;
 
   static const int _sampleRate = JoseConstants.inputSampleRate;
-  static const List<String> _asrAssetFiles = [
+  static const int _vadWindowSize = 512;
+  static const List<String> _assetFiles = [
+    'silero_vad.onnx',
     'encoder.int8.onnx',
     'decoder.int8.onnx',
     'joiner.int8.onnx',
@@ -152,7 +164,7 @@ class JoseWakeWordService {
     if (!await modelDir.exists()) {
       await modelDir.create(recursive: true);
     }
-    for (final fileName in _asrAssetFiles) {
+    for (final fileName in _assetFiles) {
       final outFile = File('${modelDir.path}/$fileName');
       if (!await outFile.exists()) {
         final byteData = await rootBundle.load('assets/kws/$fileName');
@@ -170,7 +182,7 @@ class JoseWakeWordService {
 
   Future<bool> initialize() async {
     if (!_enablePlatformPlugins || kIsWeb) return false;
-    if (_modelLoaded && _recognizer != null && _stream != null) return true;
+    if (_modelLoaded && _vad != null) return true;
     try {
       final okPerm = await _ensureMicPermission();
       if (!okPerm) return false;
@@ -181,33 +193,48 @@ class JoseWakeWordService {
       }
 
       final dir = await _prepareModelDirectory();
-      final config = sherpa_onnx.OnlineRecognizerConfig(
-        feat: const sherpa_onnx.FeatureConfig(
-          sampleRate: _sampleRate,
-          featureDim: 80,
-        ),
-        model: sherpa_onnx.OnlineModelConfig(
-          transducer: sherpa_onnx.OnlineTransducerModelConfig(
-            encoder: '$dir/encoder.int8.onnx',
-            decoder: '$dir/decoder.int8.onnx',
-            joiner: '$dir/joiner.int8.onnx',
+      _vad ??= sherpa_onnx.VoiceActivityDetector(
+        config: sherpa_onnx.VadModelConfig(
+          sileroVad: sherpa_onnx.SileroVadModelConfig(
+            model: '$dir/silero_vad.onnx',
+            threshold: 0.35,
+            minSilenceDuration: 0.35,
+            minSpeechDuration: 0.18,
+            windowSize: _vadWindowSize,
+            maxSpeechDuration: 4.5,
           ),
-          tokens: '$dir/tokens.txt',
-          numThreads: 2,
+          sampleRate: _sampleRate,
+          numThreads: 1,
           provider: 'cpu',
           debug: false,
         ),
-        decodingMethod: 'greedy_search',
-        enableEndpoint: true,
-        rule1MinTrailingSilence: 1.8,
-        rule2MinTrailingSilence: 0.75,
-        rule3MinUtteranceLength: 10.0,
+        bufferSizeInSeconds: 12.0,
       );
 
-      _recognizer ??= sherpa_onnx.OnlineRecognizer(config);
-      _stream ??= _recognizer!.createStream();
+      _recognizer ??= sherpa_onnx.OnlineRecognizer(
+        sherpa_onnx.OnlineRecognizerConfig(
+          feat: const sherpa_onnx.FeatureConfig(
+            sampleRate: _sampleRate,
+            featureDim: 80,
+          ),
+          model: sherpa_onnx.OnlineModelConfig(
+            transducer: sherpa_onnx.OnlineTransducerModelConfig(
+              encoder: '$dir/encoder.int8.onnx',
+              decoder: '$dir/decoder.int8.onnx',
+              joiner: '$dir/joiner.int8.onnx',
+            ),
+            tokens: '$dir/tokens.txt',
+            numThreads: 2,
+            provider: 'cpu',
+            debug: false,
+          ),
+          decodingMethod: 'greedy_search',
+          enableEndpoint: false,
+        ),
+      );
+
       _modelLoaded = true;
-      debugPrint('JoseWakeWordService: OnlineRecognizer ready');
+      debugPrint('JoseWakeWordService: SileroVAD + WakeVerifier ready');
       return true;
     } catch (e) {
       debugPrint('JoseWakeWordService: init error: $e');
@@ -220,14 +247,17 @@ class JoseWakeWordService {
     required void Function(String trailingCommand) onWakeDetected,
     void Function(String partialTranscript)? onHeardTranscript,
     VoidCallback? onStatusChanged,
+    String apiKey = '',
   }) async {
     _onWakeDetected = onWakeDetected;
     _onHeardTranscript = onHeardTranscript;
     _onStatusChanged = onStatusChanged;
+    _apiKey = apiKey.trim().isNotEmpty
+        ? apiKey.trim()
+        : JoseConstants.resolvedDefaultGeminiApiKey;
     _shouldStayActive = true;
     _handlingTrigger = false;
-    _pendingWakeTranscript = '';
-    _lastHeardText = '';
+    _inFlightVerify = false;
 
     if (!_enablePlatformPlugins || kIsWeb) {
       _onStatusChanged?.call();
@@ -259,10 +289,8 @@ class JoseWakeWordService {
       _carryByte = null;
       _chunkCount = 0;
       _windowPeak = 0.0;
-      _lastHeardText = '';
-      _pendingWakeTranscript = '';
-      _wakeDispatchTimer?.cancel();
-      _recognizer?.reset(_stream!);
+      _vadSampleBuffer.clear();
+      _vad?.reset();
 
       Stream<Uint8List> pcmStream;
       try {
@@ -311,7 +339,7 @@ class JoseWakeWordService {
   }
 
   void _processPcmChunk(Uint8List chunk) {
-    if (!_shouldStayActive || _handlingTrigger || _recognizer == null || _stream == null) {
+    if (!_shouldStayActive || _handlingTrigger || _vad == null) {
       return;
     }
     final float32 = _pcm16ToFloat32(chunk);
@@ -325,51 +353,209 @@ class JoseWakeWordService {
       _windowPeak = 0.0;
     }
 
-    _stream!.acceptWaveform(samples: float32, sampleRate: _sampleRate);
-    while (_recognizer!.isReady(_stream!)) {
-      _recognizer!.decode(_stream!);
+    _vadSampleBuffer.addAll(float32);
+    while (_vadSampleBuffer.length >= _vadWindowSize) {
+      final window = Float32List(_vadWindowSize);
+      for (var i = 0; i < _vadWindowSize; i++) {
+        window[i] = _vadSampleBuffer[i];
+      }
+      _vadSampleBuffer.removeRange(0, _vadWindowSize);
+      _vad!.acceptWaveform(window);
     }
 
-    final result = _recognizer!.getResult(_stream!);
-    final text = result.text.trim();
-    if (text.isNotEmpty && text != _lastHeardText) {
-      _lastHeardText = text;
-      debugPrint('JoseWakeWordService: heard "$text"');
-      _onHeardTranscript?.call(text);
-
-      if (WakeWordMatcher.matches(text)) {
-        _pendingWakeTranscript = text;
-        _wakeDispatchTimer?.cancel();
-        _wakeDispatchTimer = Timer(const Duration(milliseconds: 350), () {
-          if (_shouldStayActive && !_handlingTrigger && _pendingWakeTranscript.isNotEmpty) {
-            _commitWakeTrigger();
-          }
-        });
+    while (!_vad!.isEmpty()) {
+      final segment = _vad!.front();
+      _vad!.pop();
+      if (_shouldStayActive &&
+          !_handlingTrigger &&
+          !_inFlightVerify &&
+          segment.samples.length >= 4000) {
+        unawaited(_evaluateSpeechSegment(segment.samples));
       }
-    }
-
-    if (_recognizer!.isEndpoint(_stream!)) {
-      if (_pendingWakeTranscript.isNotEmpty) {
-        _commitWakeTrigger();
-        return;
-      }
-      _recognizer!.reset(_stream!);
-      _lastHeardText = '';
     }
   }
 
-  void _commitWakeTrigger() {
-    if (_handlingTrigger) return;
-    _wakeDispatchTimer?.cancel();
-    _wakeDispatchTimer = null;
-    final transcript = _pendingWakeTranscript;
-    _pendingWakeTranscript = '';
-    _lastHeardText = '';
-    final trailing = WakeWordMatcher.extractTrailingCommand(transcript);
-    debugPrint('JoseWakeWordService: spotted "$transcript" -> trailing="$trailing"');
-    _recognizer?.reset(_stream!);
-    _handlingTrigger = true;
-    unawaited(_triggerWakeCallback(trailing));
+  Future<void> _evaluateSpeechSegment(Float32List rawSamples) async {
+    if (!_shouldStayActive || _handlingTrigger || _inFlightVerify) return;
+    _inFlightVerify = true;
+    try {
+      var segPeak = 0.0;
+      for (var i = 0; i < rawSamples.length; i++) {
+        final av = rawSamples[i].abs();
+        if (av > segPeak) segPeak = av;
+      }
+      if (segPeak < 0.015) return;
+
+      // Uniformly normalize the isolated speech segment so quiet room voices remain crisp.
+      final gain = segPeak < 0.70 ? (0.75 / segPeak).clamp(1.0, 6.0) : 1.0;
+      final normalized = Float32List(rawSamples.length);
+      for (var i = 0; i < rawSamples.length; i++) {
+        normalized[i] = (rawSamples[i] * gain).clamp(-1.0, 1.0);
+      }
+
+      // Tier 1: Fast offline check using the bundled local Zipformer stream.
+      String localText = '';
+      if (_recognizer != null) {
+        final stream = _recognizer!.createStream();
+        try {
+          stream.acceptWaveform(samples: normalized, sampleRate: _sampleRate);
+          stream.acceptWaveform(
+            samples: Float32List(6400),
+            sampleRate: _sampleRate,
+          );
+          while (_recognizer!.isReady(stream)) {
+            _recognizer!.decode(stream);
+          }
+          localText = _recognizer!.getResult(stream).text.trim();
+        } finally {
+          stream.free();
+        }
+      }
+
+      debugPrint(
+        'JoseWakeWordService: VAD segment ${(rawSamples.length / _sampleRate).toStringAsFixed(2)}s peak=${segPeak.toStringAsFixed(3)} local="$localText"',
+      );
+      if (localText.isNotEmpty) {
+        _onHeardTranscript?.call(localText);
+      }
+
+      if (WakeWordMatcher.matches(localText)) {
+        final trailing = WakeWordMatcher.extractTrailingCommand(localText);
+        debugPrint('JoseWakeWordService: spotted locally "$localText" -> trailing="$trailing"');
+        _handlingTrigger = true;
+        await _triggerWakeCallback(trailing);
+        return;
+      }
+
+      // Tier 2: Fast Gemini audio verification for Indian accents & EN/ML/HI/TA wake calls.
+      if (_apiKey.isEmpty) return;
+      final wavBytes = encodeWav16k(normalized);
+      final resp = await _httpClient
+          .post(
+            Uri.parse(
+              'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${Uri.encodeQueryComponent(_apiKey)}',
+            ),
+            headers: const {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'contents': [
+                {
+                  'parts': [
+                    {
+                      'text':
+                          'Listen to this short clip. Did the speaker address the assistant "Tom" (e.g. "Hey Tom", "Tom", "Okay Tom", "Hi Tom", "Hello Tom", or Malayalam/Hindi/Tamil equivalents ടോം / टॉम / டாம்)? Reply ONLY JSON {"wake": true/false, "transcript": "...", "command": "ONLY any question or request spoken AFTER Tom, or empty string"}.',
+                    },
+                    {
+                      'inlineData': {
+                        'mimeType': 'audio/wav',
+                        'data': base64Encode(wavBytes),
+                      },
+                    },
+                  ],
+                }
+              ],
+              'generationConfig': {
+                'responseMimeType': 'application/json',
+                'maxOutputTokens': 64,
+                'thinkingConfig': {'thinkingBudget': 0},
+              },
+            }),
+          )
+          .timeout(const Duration(seconds: 5));
+
+      if (!_shouldStayActive || _handlingTrigger) return;
+      if (resp.statusCode >= 200 && resp.statusCode < 300) {
+        final outer = jsonDecode(resp.body) as Map<String, dynamic>;
+        final candidates = outer['candidates'] as List<dynamic>? ?? const [];
+        if (candidates.isNotEmpty) {
+          final content =
+              (candidates.first as Map<String, dynamic>)['content']
+                  as Map<String, dynamic>? ??
+              const {};
+          final parts = content['parts'] as List<dynamic>? ?? const [];
+          if (parts.isNotEmpty) {
+            final rawJson =
+                ((parts.first as Map<String, dynamic>)['text'] as String? ?? '')
+                    .trim();
+            debugPrint('JoseWakeWordService: gemini verify=$rawJson');
+            final parsed = parseGeminiWakeResult(rawJson);
+            if (parsed.transcript.isNotEmpty) {
+              _onHeardTranscript?.call(parsed.transcript);
+            }
+            if (parsed.wake) {
+              _handlingTrigger = true;
+              await _triggerWakeCallback(parsed.command);
+            }
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('JoseWakeWordService: segment verify error: $e');
+    } finally {
+      _inFlightVerify = false;
+    }
+  }
+
+  /// Parses structured JSON returned by the audio wake verifier.
+  @visibleForTesting
+  static ({bool wake, String transcript, String command}) parseGeminiWakeResult(
+    String rawJson,
+  ) {
+    try {
+      var cleaned = rawJson.trim();
+      if (cleaned.startsWith('```')) {
+        cleaned = cleaned
+            .replaceFirst(RegExp(r'^```(?:json)?\s*'), '')
+            .replaceFirst(RegExp(r'\s*```$'), '')
+            .trim();
+      }
+      final map = jsonDecode(cleaned) as Map<String, dynamic>;
+      final wake = map['wake'] == true;
+      final transcript = (map['transcript'] as String? ?? '').trim();
+      var command = (map['command'] as String? ?? '').trim();
+      // Guard against the model repeating "Tom" / "Hey Tom" inside command when only waking.
+      if (WakeWordMatcher.matches(command)) {
+        final stripped = WakeWordMatcher.extractTrailingCommand(command);
+        if (stripped.isEmpty) {
+          command = '';
+        } else {
+          command = stripped;
+        }
+      }
+      return (wake: wake, transcript: transcript, command: command);
+    } catch (_) {
+      return (wake: false, transcript: '', command: '');
+    }
+  }
+
+  /// Encodes mono `16 kHz` float32 samples into a standard PCM16 WAV byte array.
+  @visibleForTesting
+  static Uint8List encodeWav16k(Float32List samples) {
+    final pcmLen = samples.length * 2;
+    final bd = ByteData(44 + pcmLen);
+    void writeAscii(int off, String s) {
+      for (var i = 0; i < s.length; i++) {
+        bd.setUint8(off + i, s.codeUnitAt(i));
+      }
+    }
+
+    writeAscii(0, 'RIFF');
+    bd.setUint32(4, 36 + pcmLen, Endian.little);
+    writeAscii(8, 'WAVE');
+    writeAscii(12, 'fmt ');
+    bd.setUint32(16, 16, Endian.little);
+    bd.setUint16(20, 1, Endian.little);
+    bd.setUint16(22, 1, Endian.little);
+    bd.setUint32(24, _sampleRate, Endian.little);
+    bd.setUint32(28, _sampleRate * 2, Endian.little);
+    bd.setUint16(32, 2, Endian.little);
+    bd.setUint16(34, 16, Endian.little);
+    writeAscii(36, 'data');
+    bd.setUint32(40, pcmLen, Endian.little);
+    for (var i = 0; i < samples.length; i++) {
+      final clamped = samples[i].clamp(-1.0, 1.0);
+      bd.setInt16(44 + i * 2, (clamped * 32767.0).round(), Endian.little);
+    }
+    return bd.buffer.asUint8List();
   }
 
   Float32List _pcm16ToFloat32(Uint8List rawBytes) {
@@ -415,10 +601,7 @@ class JoseWakeWordService {
     _shouldStayActive = false;
     _isStreaming = false;
     _carryByte = null;
-    _lastHeardText = '';
-    _pendingWakeTranscript = '';
-    _wakeDispatchTimer?.cancel();
-    _wakeDispatchTimer = null;
+    _vadSampleBuffer.clear();
     final sub = _micSub;
     _micSub = null;
     await sub?.cancel();
@@ -444,11 +627,11 @@ class JoseWakeWordService {
 
   Future<void> dispose() async {
     await stopStandby();
-    if (_stream != null) {
+    if (_vad != null) {
       try {
-        _stream!.free();
+        _vad!.free();
       } catch (_) {}
-      _stream = null;
+      _vad = null;
     }
     if (_recognizer != null) {
       try {

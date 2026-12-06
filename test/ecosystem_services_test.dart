@@ -1147,5 +1147,26 @@ void main() {
       expect(repo.seniorSubRoute, SeniorSubRoute.home);
       expect(controller.phase, JoseAssistantPhase.standby);
     });
+
+    test('JoseWakeWordService encodes 16kHz WAV and parses Gemini wake results', () {
+      final wav = JoseWakeWordService.encodeWav16k(
+        Float32List.fromList([0.0, 0.5, -0.5, 0.25]),
+      );
+      expect(wav.length, 44 + 8);
+      expect(String.fromCharCodes(wav.sublist(0, 4)), 'RIFF');
+      expect(String.fromCharCodes(wav.sublist(8, 12)), 'WAVE');
+
+      final bareWake = JoseWakeWordService.parseGeminiWakeResult(
+        '{"wake": true, "transcript": "Hey Tom", "command": "Tom"}',
+      );
+      expect(bareWake.wake, isTrue);
+      expect(bareWake.command, isEmpty);
+
+      final withCmd = JoseWakeWordService.parseGeminiWakeResult(
+        '```json\n{"wake": true, "transcript": "Hey Tom check weather", "command": "Hey Tom check weather"}\n```',
+      );
+      expect(withCmd.wake, isTrue);
+      expect(withCmd.command, 'check weather');
+    });
   });
 }

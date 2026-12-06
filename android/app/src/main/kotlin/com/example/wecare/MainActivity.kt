@@ -24,6 +24,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "com.example.wecare/assistant"
+        private const val PCM_CHANNEL = "com.example.wecare/pcm_stream"
         private const val REQ_CALL_PHONE = 4101
         private const val REQ_READ_CONTACTS = 4102
         private const val ALARM_AUTO_STOP_MS = 45000L
@@ -35,6 +36,8 @@ class MainActivity : FlutterActivity() {
     private var pendingContactResult: MethodChannel.Result? = null
     private var activeRingtone: Ringtone? = null
     private var activeVibrator: Vibrator? = null
+    private var pcmChannel: MethodChannel? = null
+    private var pcmPlayer: AndroidPcmStreamPlayer? = null
     private val alarmHandler = Handler(Looper.getMainLooper())
     private val stopAlarmRunnable = Runnable { stopNativeAlarm() }
 
@@ -66,9 +69,54 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        val streamChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PCM_CHANNEL)
+        pcmChannel = streamChannel
+        val player = AndroidPcmStreamPlayer {
+            pcmChannel?.invokeMethod("onPcmPlaybackIdle", null)
+        }
+        pcmPlayer = player
+        streamChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "pcmInit" -> {
+                    val sampleRate = call.argument<Int>("sampleRate") ?: 24000
+                    val channelCount = call.argument<Int>("channelCount") ?: 1
+                    try {
+                        player.init(sampleRate, channelCount)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("PcmInitError", e.message, null)
+                    }
+                }
+                "pcmFeed" -> {
+                    val bytes = call.argument<ByteArray>("bytes")
+                    if (bytes != null) {
+                        player.feed(bytes)
+                    }
+                    result.success(true)
+                }
+                "pcmFlush" -> {
+                    player.flush()
+                    result.success(true)
+                }
+                "pcmInterrupt" -> {
+                    player.interrupt()
+                    result.success(true)
+                }
+                "pcmRelease" -> {
+                    player.release()
+                    result.success(true)
+                }
+                else -> result.notImplemented()
+            }
+        }
     }
 
     override fun onDestroy() {
+        pcmPlayer?.release()
+        pcmPlayer = null
+        pcmChannel?.setMethodCallHandler(null)
+        pcmChannel = null
         stopNativeAlarm()
         super.onDestroy()
     }
